@@ -1,0 +1,35 @@
+import { createContext, useContext, useMemo, useState } from "react";
+import { Navigate } from "react-router-dom";
+import { clearToken, getToken, saveToken } from "../api/client.js";
+
+const AuthContext = createContext(null);
+
+export function useAuth() {
+  return useContext(AuthContext);
+}
+
+export function AuthProvider({ children }) {
+  const [token, setToken] = useState(getToken());
+  const auth = useMemo(() => ({
+    token,
+    signIn(value) {
+      saveToken(value);
+      setToken(value);
+    },
+    signOut() {
+      clearToken();
+      setToken(null);
+    },
+  }), [token]);
+  return <AuthContext.Provider value={auth}>{children}</AuthContext.Provider>;
+}
+
+export function RequireAuth({ children, role }) {
+  const auth = useAuth();
+  const location = window.location.pathname;
+  if (!auth.token) return <Navigate to="/login" replace state={{ from: location }} />;
+  if (role && sessionStorage.getItem("finforge.session.role") !== role) {
+    return <Navigate to="/dashboard" replace />;
+  }
+  return children;
+}
