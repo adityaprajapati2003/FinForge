@@ -1,10 +1,16 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, clearToken, getToken, request, saveToken } from "./client.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError, getToken, request, saveToken } from "./client.js";
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-  clearToken();
+beforeEach(() => {
+  const values = new Map();
+  vi.stubGlobal("sessionStorage", {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: (key) => values.delete(key),
+  });
 });
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe("API client", () => {
   it("adds the bearer token and parses JSON responses", async () => {
