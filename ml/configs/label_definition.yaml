@@ -1,0 +1,22 @@
+name: qualifying_external_equity_funding_within_horizon
+version: 1
+event:
+  date_field: funding_date
+  qualifying_types:
+    - priced_equity
+    - equity_round
+  exclude_types:
+    - grant
+    - debt
+    - revenue
+horizon_days: 365
+observation:
+  prediction_date_field: prediction_date
+  coverage_start_field: coverage_start
+  coverage_end_field: coverage_end
+  known_coverage_field: coverage_known
+labels:
+  positive: funded
+  negative: not_funded
+  excluded_censored: censored_window
+  excluded_unknown: unknown_coverage
