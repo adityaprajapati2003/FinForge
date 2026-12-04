@@ -1,9 +1,18 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, clearToken, getToken, request, saveToken } from "./client.js";
 
+beforeEach(() => {
+  const values = new Map();
+  vi.stubGlobal("sessionStorage", {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: (key) => values.delete(key),
+  });
+});
+
 afterEach(() => {
-  vi.unstubAllGlobals();
   clearToken();
+  vi.unstubAllGlobals();
 });
 
 describe("API client", () => {
