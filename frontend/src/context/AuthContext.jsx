@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { clearToken, getToken, saveToken } from "../api/client.js";
 
@@ -10,6 +10,15 @@ export function useAuth() {
 
 export function AuthProvider({ children }) {
   const [token, setToken] = useState(getToken());
+  useEffect(() => {
+    function handleAuthExpired() {
+      clearToken();
+      sessionStorage.removeItem("finforge.session.role");
+      setToken(null);
+    }
+    window.addEventListener("finforge:auth-expired", handleAuthExpired);
+    return () => window.removeEventListener("finforge:auth-expired", handleAuthExpired);
+  }, []);
   const auth = useMemo(() => ({
     token,
     signIn(value) {

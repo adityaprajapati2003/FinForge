@@ -1,12 +1,17 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useOutletContext } from "react-router-dom";
 import { jsonRequest, request } from "../../api/client.js";
 import Action from "../../components/Action.jsx";
-import ConsentCenter from "../../components/ConsentCenter.jsx";
 import ErrorBanner from "../../components/ErrorBanner.jsx";
+import FounderStartupConsentNotice from "../../components/FounderStartupConsentNotice.jsx";
 import { LoadingPage } from "../../components/LoadingState.jsx";
-import PrivacyActions from "../../components/PrivacyActions.jsx";
 import DashboardLayout from "../../layouts/DashboardLayout.jsx";
+import {
+  EMPTY_STARTUP_DRAFT,
+  getMissingStartupConsent,
+  startupDraftFromStartup,
+  updateStartupDraft as mergeStartupDraft,
+} from "./startupConsent.js";
 
 const EVIDENCE_ITEMS = [
   ["incorporation_document", "Incorporation papers"],
@@ -35,21 +40,30 @@ function computeLocalReadiness(evidence) {
 }
 
 export default function FounderDashboard() {
+  const { startupDraft, setStartupDraft, requiredConsent, setRequiredConsent, onboarding } = useOutletContext();
   const [profile, setProfile] = useState(null);
   const [decks, setDecks] = useState([]);
+  const [companyData, setCompanyData] = useState(null);
+  const [companyDataError, setCompanyDataError] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [job, setJob] = useState(null);
+  const formDraft = startupDraft ?? (
+    profile?.startup ? startupDraftFromStartup(profile.startup) : EMPTY_STARTUP_DRAFT
+  );
 
   useEffect(() => {
     Promise.all([
       request("/founders/me/profile"),
-      request("/pitch-decks").catch(() => []),
+      request("/pitch-decks"),
+      request("/founders/me/company-data").then((data) => ({ data })).catch((err) => ({ error: err.message })),
     ])
-      .then(([founderProfile, pitchDecks]) => {
+      .then(([founderProfile, pitchDecks, founderData]) => {
         setProfile(founderProfile);
         setDecks(pitchDecks || []);
+        setCompanyData(founderData.data || null);
+        setCompanyDataError(founderData.error || "");
       })
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
@@ -59,6 +73,7 @@ export default function FounderDashboard() {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const evidence = Object.fromEntries(EVIDENCE_ITEMS.map(([key]) => [key, null]));
+    setRequiredConsent(null);
     setError("");
     setNotice("");
     try {
@@ -76,10 +91,20 @@ export default function FounderDashboard() {
         })
       );
       setProfile((current) => ({ ...current, startup }));
+      setStartupDraft(null);
       setNotice("Startup profile saved.");
     } catch (err) {
-      setError(err.message);
+      const missingConsent = getMissingStartupConsent(err);
+      if (missingConsent) setRequiredConsent(missingConsent);
+      else setError(err.message);
     }
+  }
+
+  function updateStartupDraft(event) {
+    const { name, type, value, checked } = event.target;
+    if (!name) return;
+    const target = { name, type, value, checked };
+    setStartupDraft((current) => mergeStartupDraft(current, profile?.startup, target));
   }
 
   async function requestScore() {
@@ -112,13 +137,13 @@ export default function FounderDashboard() {
         "/founders/me/profile",
         jsonRequest("PUT", {
           display_name: form.get("display_name"),
-          contact_data: { phone: form.get("phone") || "" },
+          contact_data: { ...profile.contact_data, phone: form.get("phone") || "" },
         })
       );
       setProfile((current) => ({
         ...current,
         display_name: form.get("display_name"),
-        contact_data: { phone: form.get("phone") || "" },
+        contact_data: { ...current.contact_data, phone: form.get("phone") || "" },
       }));
       setNotice("Founder profile saved.");
     } catch (err) {
@@ -129,6 +154,7 @@ export default function FounderDashboard() {
   async function saveStartupProfile(event) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    setRequiredConsent(null);
     setError("");
     setNotice("");
     try {
@@ -146,9 +172,12 @@ export default function FounderDashboard() {
         })
       );
       setProfile((current) => ({ ...current, startup }));
+      setStartupDraft(null);
       setNotice("Startup profile updated.");
     } catch (err) {
-      setError(err.message);
+      const missingConsent = getMissingStartupConsent(err);
+      if (missingConsent) setRequiredConsent(missingConsent);
+      else setError(err.message);
     }
   }
 
@@ -194,6 +223,7 @@ export default function FounderDashboard() {
       intro="Private unless you choose to make it discoverable. Keep your document readiness separate from your funding outlook."
     >
       {error && <ErrorBanner message={error} />}
+      {requiredConsent && <FounderStartupConsentNotice purpose={requiredConsent} />}
       {notice && (
         <p className="inline-notice" role="status">
           {notice}
@@ -209,33 +239,33 @@ export default function FounderDashboard() {
             </div>
           </div>
           <p className="muted">
-            Enable profile storage in your privacy settings below first. Making your startup visible
-            to investors is optional.
+            Enable profile storage in <Link to="/founder/settings">Settings</Link> before saving.
+            Making your startup visible to investors is optional.
           </p>
-          <form className="form-grid" onSubmit={createStartup}>
+          <form className="form-grid" onSubmit={createStartup} onChange={updateStartupDraft}>
             <label>
               Startup name
-              <input name="name" required maxLength="160" />
+              <input name="name" value={formDraft.name} required maxLength="160" />
             </label>
             <label>
               Funding stage
-              <select name="stage">
+              <select name="stage" value={formDraft.stage}>
                 <option value="pre_seed">Pre-Seed</option>
                 <option value="seed">Seed</option>
-                <option value="series_a">Series A</option>
+                <option value="series_a">Bootstrapped</option>
               </select>
             </label>
             <label>
               FinTech category
-              <input name="subsector" required placeholder="e.g. payments, lending, wealth" />
+              <input name="subsector" value={formDraft.subsector} required placeholder="e.g. payments, lending, wealth" />
             </label>
             <label>
               Location
-              <input name="geography" defaultValue="India" required />
+              <input name="geography" value={formDraft.geography} required />
             </label>
             <label>
               Target raise (INR crore)
-              <input name="raise_amount" type="number" min="0" step="0.1" />
+              <input name="raise_amount" type="number" min="0" step="0.1" value={formDraft.raise_amount} />
             </label>
             <label>
               What you’re building
@@ -244,10 +274,11 @@ export default function FounderDashboard() {
                 rows="3"
                 maxLength="4000"
                 placeholder="Summarize your product, customers, and raise in plain words"
+                value={formDraft.thesis}
               />
             </label>
             <label className="check-row full-row">
-              <input name="public" type="checkbox" /> Let investors discover my basic startup profile
+              <input name="public" type="checkbox" checked={formDraft.public} /> Let investors discover my basic startup profile
               (requires discovery permission).
             </label>
             <button className="button full-row">Save startup profile</button>
@@ -257,38 +288,33 @@ export default function FounderDashboard() {
         <FounderWorkspace
           profile={profile}
           decks={decks}
+          startupIdea={onboarding.startupIdea}
+          companyData={companyData}
+          companyDataError={companyDataError}
           job={job}
           onPredict={requestScore}
           onRefresh={refreshJob}
           onSaveProfile={saveFounderProfile}
           onSaveStartup={saveStartupProfile}
+          startupDraft={formDraft}
+          hasPendingStartupDraft={Boolean(startupDraft)}
+          onStartupDraftChange={updateStartupDraft}
           onSaveEvidence={saveEvidenceItem}
         />
       )}
 
-      <ConsentCenter />
-
       <div className="two-column">
         <section className="panel">
-          <p className="eyebrow">STRONG PROOF</p>
+          <p className="eyebrow">EVIDENCE QUALITY</p>
           <h2>Back up your numbers</h2>
           <p>
             Include where your numbers come from, the period they cover, and whether they’re
             verified. Unclear or future-dated claims won’t count as verified proof.
           </p>
           <div className="button-row">
-            <Link to="/upload" className="text-link">Manage pitch decks →</Link>
-            <Link to="/support" className="text-link">Need help? Support →</Link>
+            <Link to="/founder/documents" className="text-link">Manage company documents →</Link>
+            <Link to="/founder/support" className="text-link">Need help? Support →</Link>
           </div>
-        </section>
-        <section className="panel">
-          <p className="eyebrow">YOUR DATA</p>
-          <h2>Export or delete anytime</h2>
-          <p>
-            You can download a copy of your saved data or permanently erase your account and
-            uploaded files whenever you choose.
-          </p>
-          <PrivacyActions />
         </section>
       </div>
     </DashboardLayout>
@@ -298,11 +324,17 @@ export default function FounderDashboard() {
 function FounderWorkspace({
   profile,
   decks,
+  startupIdea,
+  companyData,
+  companyDataError,
   job,
   onPredict,
   onRefresh,
   onSaveProfile,
   onSaveStartup,
+  startupDraft,
+  hasPendingStartupDraft,
+  onStartupDraftChange,
   onSaveEvidence,
 }) {
   const startup = profile.startup;
@@ -374,6 +406,11 @@ function FounderWorkspace({
             <small>{decks.length ? decks.map((d) => d.filename).join(", ") : "No deck uploaded yet"}</small>
           </article>
           <article className="investor-metric-card">
+            <span className="eyebrow">STARTUP IDEA PDF</span>
+            <strong>{startupIdea?.available ? "Available" : "Missing"}</strong>
+            <small>{startupIdea?.filename || "Required onboarding document"}</small>
+          </article>
+          <article className="investor-metric-card">
             <span className="eyebrow">DISCOVERY VISIBILITY</span>
             <strong>{startup.profile_visibility === "public" ? "Public" : "Private"}</strong>
             <small>Requires profile discovery consent</small>
@@ -436,7 +473,27 @@ function FounderWorkspace({
         </form>
       </section>
 
-      <details className="panel edit-details">
+      <section className="panel">
+        <div className="panel-heading">
+          <div><p className="eyebrow">OPTIONAL EVIDENCE</p><h2>Company data widgets</h2></div>
+          <Link className="text-link" to="/founder/documents">Manage uploads →</Link>
+        </div>
+        {companyDataError && <p className="investor-locked-card">Company data status is unavailable: {companyDataError}</p>}
+        <div className="investor-metric-grid">
+          <article className={`investor-metric-card${companyData?.sales ? "" : " is-disabled"}`} aria-disabled={!companyData?.sales}>
+            <span className="eyebrow">SALES</span>
+            <strong>{companyData?.sales ? `${companyData.sales.record_count} periods` : "Unavailable"}</strong>
+            <small>{companyData?.sales ? `${companyData.sales.filename} · ${companyData.sales.rows.at(-1)?.period || "period unavailable"}` : "Upload a validated sales CSV to enable this widget."}</small>
+          </article>
+          <article className={`investor-metric-card${companyData?.testimonials ? "" : " is-disabled"}`} aria-disabled={!companyData?.testimonials}>
+            <span className="eyebrow">CUSTOMER TESTIMONIALS</span>
+            <strong>{companyData?.testimonials ? `${companyData.testimonials.record_count} statements` : "Unavailable"}</strong>
+            <small>{companyData?.testimonials ? companyData.testimonials.filename : "Upload customer feedback to enable this widget."}</small>
+          </article>
+        </div>
+      </section>
+
+      <details className="panel edit-details" open={hasPendingStartupDraft}>
         <summary>Edit founder and startup details</summary>
         <div className="two-column edit-grid">
           <form className="form-stack" onSubmit={onSaveProfile}>
@@ -451,15 +508,15 @@ function FounderWorkspace({
             </label>
             <button className="button button-small">Save founder details</button>
           </form>
-          <form className="form-stack" onSubmit={onSaveStartup}>
+          <form className="form-stack" onSubmit={onSaveStartup} onChange={onStartupDraftChange}>
             <h3>Startup details</h3>
             <label>
               Startup name
-              <input name="name" defaultValue={startup.name} required />
+              <input name="name" value={startupDraft.name} required />
             </label>
             <label>
               Stage
-              <select name="stage" defaultValue={startup.stage}>
+              <select name="stage" value={startupDraft.stage}>
                 <option value="pre_seed">Pre-Seed</option>
                 <option value="seed">Seed</option>
                 <option value="series_a">Series A</option>
@@ -467,11 +524,11 @@ function FounderWorkspace({
             </label>
             <label>
               FinTech category
-              <input name="subsector" defaultValue={startup.subsector} required />
+              <input name="subsector" value={startupDraft.subsector} required />
             </label>
             <label>
               Location
-              <input name="geography" defaultValue={startup.geography} required />
+              <input name="geography" value={startupDraft.geography} required />
             </label>
             <label>
               Target raise (INR crore)
@@ -480,18 +537,18 @@ function FounderWorkspace({
                 type="number"
                 min="0"
                 step="0.1"
-                defaultValue={startup.raise_amount ?? ""}
+                value={startupDraft.raise_amount}
               />
             </label>
             <label>
               Summary
-              <textarea name="thesis" rows="3" defaultValue={startup.thesis || ""} />
+              <textarea name="thesis" rows="3" value={startupDraft.thesis} />
             </label>
             <label className="check-row">
               <input
                 name="public"
                 type="checkbox"
-                defaultChecked={startup.profile_visibility === "public"}
+                checked={startupDraft.public}
               />{" "}
               Discoverable by investors
             </label>
@@ -591,25 +648,23 @@ function FounderWorkspace({
             <p className="eyebrow">NEXT STEPS</p>
             <h2>Get ready for investor chats</h2>
           </div>
-          <Link className="text-link" to="/analytics">
-            View analytics →
-          </Link>
+          <Link className="text-link" to="/founder/profile">Edit company profile →</Link>
         </div>
         <div className="action-grid">
           <Action
-            label="Manage pitch decks"
+            label="Manage company documents"
             text="Upload, review, or delete your PDF/PPT/PPTX decks."
-            href="/upload"
+            href="/founder/documents"
           />
           <Action
-            label="Ask AI Assistant"
-            text="Get grounded answers on readiness and platform rules."
-            href="/assistant"
+            label="Investor Navigator"
+            text="Compare your company profile with investors who opted in."
+            href="/founder/investors"
           />
           <Action
-            label="Notifications & Support"
-            text="Check updates or report an unresolved issue."
-            href="/support"
+            label="Support"
+            text="Review guidance or report an unresolved issue."
+            href="/founder/support"
           />
         </div>
       </section>

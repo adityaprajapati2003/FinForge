@@ -28,5 +28,5 @@ export default function PrivacyActions() {
       setMessage(error.message);
     }
   }
-  return <div className="button-row"><button className="button button-outline button-small" onClick={exportData}>Download my data</button><button className="button button-danger button-small" onClick={eraseData}>Delete account</button>{message && <small role="status">{message}</small>}</div>;
+  return <div className="button-row"><button type="button" className="button button-outline button-small" onClick={exportData}>Download my data</button><button type="button" className="button button-danger button-small" onClick={eraseData}>Delete account</button>{message && <small role="status">{message}</small>}</div>;
 }

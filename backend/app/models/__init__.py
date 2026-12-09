@@ -9,6 +9,7 @@ from app.models.entities import (
     Notification,
     PitchDeck,
     PredictionJob,
+    StartupIdeaDocument,
     Startup,
     SupportTicket,
     User,
@@ -17,5 +18,5 @@ from app.models.entities import (
 __all__ = [
     "Consent", "FundingEvent", "FounderProfile", "InvestorCompanyData", "InvestorMatch",
     "InvestorPreference", "InvestorProfile", "Notification", "PitchDeck", "PredictionJob",
-    "Startup", "SupportTicket", "User",
+    "Startup", "StartupIdeaDocument", "SupportTicket", "User",
 ]

@@ -45,6 +45,8 @@ Fundable keeps three outputs strictly independent so that operational hygiene an
 * **Seed Data:** The MongoDB seed contains only labeled generated demo points; there are no default user accounts.
 * **Stopping Services:** Run `docker compose down` to stop containers while preserving data. Avoid adding `-v` unless you intend to wipe local volumes.
 
+The Compose frontend serves API calls through its same-origin Nginx proxy, which re-resolves the backend service through Docker DNS so backend container replacements do not leave a stale upstream address. When running Vite directly with `npm run dev`, `/api/v1` and `/health` are proxied to `http://127.0.0.1:8000` by default; set `VITE_API_PROXY_TARGET` to use a different backend address.
+
 ### Environment Variables (`.env.example`)
 Copy `.env.example` to `.env` and set strong local secrets before starting Compose:
 * **PostgreSQL:** `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `DATABASE_URL`

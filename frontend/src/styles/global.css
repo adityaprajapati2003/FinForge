@@ -97,6 +97,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 .investor-metric-card strong { overflow-wrap: anywhere; color: var(--green); font-size: 20px; }
 .investor-metric-card small { color: var(--muted); font-size: 11px; line-height: 1.45; }
+.investor-metric-card.is-disabled { background: var(--card-tint); opacity: .68; }
 .investor-analysis-panel { margin-top: 18px; }
 .investor-data-disclaimer { margin: 14px 0 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
 .investor-locked-card { padding: 16px; border: 1px solid #e4dbbd; border-radius: 12px; background: #fbf8ed; color: #5c5138; line-height: 1.6; }

@@ -3,15 +3,7 @@ import { NavLink, Outlet } from "react-router-dom";
 import { request } from "../api/client.js";
 import ErrorBanner from "../components/ErrorBanner.jsx";
 import { LoadingInline } from "../components/LoadingState.jsx";
-
-const navigation = [
-  { to: "/investor/profile", label: "Profile", icon: "◉" },
-  { to: "/investor/dashboard", label: "Dashboard", icon: "▦", requiresCompanyPdf: true },
-  { to: "/investor/agent", label: "AI Agent", icon: "✦" },
-  { to: "/investor/documents", label: "Company Documents", icon: "▤" },
-  { to: "/investor/support", label: "Support", icon: "?" },
-  { to: "/investor/fundability", label: "Fundability", icon: "↗" },
-];
+import { INVESTOR_NAVIGATION } from "../app/workspacePaths.js";
 
 export default function InvestorWorkspaceLayout() {
   const [companyData, setCompanyData] = useState(null);
@@ -50,14 +42,14 @@ export default function InvestorWorkspaceLayout() {
           </small>
         </div>
         <nav className="investor-sidebar-nav" aria-label="Investor pages">
-          {navigation.map((item) => {
+          {INVESTOR_NAVIGATION.map((item) => {
             if (item.requiresCompanyPdf && !companyData?.dashboard_enabled) {
               return (
                 <span
                   className="investor-nav-link is-disabled"
                   aria-disabled="true"
                   title="Upload the required company-details PDF under Company Documents to unlock."
-                  key={item.to}
+                  key={item.route}
                 >
                   <span aria-hidden="true">{item.icon}</span>
                   {item.label}
@@ -68,8 +60,8 @@ export default function InvestorWorkspaceLayout() {
             return (
               <NavLink
                 className={({ isActive }) => `investor-nav-link${isActive ? " is-active" : ""}`}
-                to={item.to}
-                key={item.to}
+                to={`/investor/${item.route}`}
+                key={item.route}
               >
                 <span aria-hidden="true">{item.icon}</span>
                 {item.label}

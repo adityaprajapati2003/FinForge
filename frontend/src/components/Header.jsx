@@ -15,19 +15,15 @@ export default function Header() {
         </Link>
 
         <nav id="primary-navigation" className={menuOpen ? "mobile-open" : ""} aria-label="Main navigation">
-          <a href="/#top" onClick={() => setMenuOpen(false)}>Home</a>
-          <a href="/#signals" onClick={() => setMenuOpen(false)}>How It Helps</a>
-          <a href="/#taxonomy" onClick={() => setMenuOpen(false)}>What We Look At</a>
-          {!auth.token && <a href="/#how-it-works" onClick={() => setMenuOpen(false)}>Getting Started</a>}
-          {auth.token && role === "founder" && (
+          {!auth.token && (
             <>
-              <Link to="/upload" onClick={() => setMenuOpen(false)}>Pitch Decks</Link>
-              <Link to="/assistant" onClick={() => setMenuOpen(false)}>Assistant</Link>
-              <Link to="/support" onClick={() => setMenuOpen(false)}>Support</Link>
+              <a href="/#top" onClick={() => setMenuOpen(false)}>Home</a>
+              <a href="/#signals" onClick={() => setMenuOpen(false)}>How It Helps</a>
+              <a href="/#taxonomy" onClick={() => setMenuOpen(false)}>What We Look At</a>
+              <a href="/#how-it-works" onClick={() => setMenuOpen(false)}>Getting Started</a>
             </>
           )}
           {auth.token && <Link to="/notifications" onClick={() => setMenuOpen(false)}>Notifications</Link>}
-          {auth.token && <Link to="/analytics" onClick={() => setMenuOpen(false)}>Analytics</Link>}
         </nav>
 
         <div className="header-actions">
@@ -41,7 +37,9 @@ export default function Header() {
           </button>
           {auth.token ? (
             <>
-              <Link className="text-link" to={role === "investor" ? "/investor" : "/founder"}>Dashboard</Link>
+              <Link className="text-link" to={role === "investor" ? "/investor/dashboard" : "/founder/dashboard"}>
+                Workspace
+              </Link>
               <button className="button button-small" onClick={auth.signOut}>Log out</button>
             </>
           ) : (

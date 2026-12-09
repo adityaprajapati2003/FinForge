@@ -18,7 +18,7 @@ from app.db.mongo import DocumentStore
 from app.models import (
     Consent, FounderProfile, FundingEvent, InvestorCompanyData, InvestorMatch,
     InvestorPreference, InvestorProfile, Notification, PitchDeck, PredictionJob,
-    Startup, SupportTicket, User,
+    Startup, StartupIdeaDocument, SupportTicket, User,
 )
 from app.schemas.api import (
     AssistantQuestion, ChangePasswordInput, ConsentInput, FounderProfileInput,
@@ -51,6 +51,12 @@ from ml.src.readiness.service import assess_readiness
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+FOUNDER_DEFAULT_CONSENT_PURPOSES = (
+    "profile_storage",
+    "profile_discovery",
+    "model_scoring",
+    "document_storage",
+)
 Db = Annotated[Session, Depends(get_db)]
 CurrentUser = Annotated[User, Depends(current_user)]
 Founder = Annotated[User, Depends(require_role("founder"))]
@@ -94,10 +100,18 @@ def register(payload: RegisterRequest, db: Db):
     user = User(email=email, password_hash=hash_password(payload.password), role=payload.role)
     db.add(user)
     db.flush()
-    db.add_all(
+    consent_records = [
         Consent(user_id=user.id, purpose=consent.purpose, granted=consent.granted)
         for consent in payload.consents
-    )
+    ]
+    explicit_purposes = {consent.purpose for consent in payload.consents}
+    if user.role == "founder":
+        consent_records.extend(
+            Consent(user_id=user.id, purpose=purpose, granted=True)
+            for purpose in FOUNDER_DEFAULT_CONSENT_PURPOSES
+            if purpose not in explicit_purposes
+        )
+    db.add_all(consent_records)
     if payload.role == "founder":
         db.add(FounderProfile(user_id=user.id))
     else:
@@ -315,6 +329,76 @@ def get_matches(user: Investor, db: Db):
     }
 
 
+@router.get("/founders/me/investor-matches")
+def get_founder_investor_matches(user: Founder, db: Db):
+    startup = db.scalar(select(Startup).where(Startup.founder_id == user.id))
+    if startup is None:
+        raise HTTPException(status_code=409, detail="Create a startup profile before finding investors")
+    if (
+        startup.profile_visibility != "public"
+        or not _has_consent(db, user.id, "profile_discovery")
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Make your startup discoverable and grant profile discovery consent before finding investors",
+        )
+
+    eligible_startups = [_startup_public(startup) | {"startup_id": startup.id}]
+    investors = db.scalars(select(User).where(User.role == "investor")).all()
+    matches = []
+    for investor in investors:
+        if not (
+            _has_consent(db, investor.id, "investor_matching")
+            and _has_consent(db, investor.id, "investor_discovery")
+        ):
+            continue
+        preference = db.get(InvestorPreference, investor.id)
+        if preference is None:
+            continue
+        investor_preferences = {
+            key: getattr(preference, key)
+            for key in ("stages", "subsectors", "geographies", "ticket_min", "ticket_max", "thesis_terms")
+        }
+        for key in ("stages", "subsectors", "geographies", "thesis_terms"):
+            investor_preferences[key] = investor_preferences[key] or []
+        if not any((
+            investor_preferences["stages"],
+            investor_preferences["subsectors"],
+            investor_preferences["geographies"],
+            investor_preferences["ticket_min"] is not None,
+            investor_preferences["ticket_max"] is not None,
+            investor_preferences["thesis_terms"],
+        )):
+            continue
+        ranked = rank_compatible_startups(investor_preferences, eligible_startups)
+        if not ranked:
+            continue
+        profile = db.get(InvestorProfile, investor.id)
+        matches.append({
+            "name": profile.display_name if profile and profile.display_name else "Investor on FinForge",
+            "organization": (profile.contact_data or {}).get("organization", "") if profile else "",
+            "preferences": {
+                "stages": investor_preferences["stages"],
+                "subsectors": investor_preferences["subsectors"],
+                "geographies": investor_preferences["geographies"],
+                "ticket_min": investor_preferences["ticket_min"],
+                "ticket_max": investor_preferences["ticket_max"],
+            },
+            "compatibility_score": ranked[0]["compatibility_score"],
+            "reasons": ranked[0]["reasons"],
+            "criteria": ranked[0]["criteria"],
+        })
+    matches.sort(key=lambda item: (-item["compatibility_score"], item["name"].casefold()))
+    return {
+        "output_type": "founder_investor_compatibility_ranking",
+        "disclaimer": (
+            "Compatibility reflects consented thesis overlap only. It is not investment likelihood, "
+            "and investor contact details are not shared."
+        ),
+        "matches": [{"rank": index + 1, **match} for index, match in enumerate(matches)],
+    }
+
+
 @router.get("/pitch-decks")
 def list_pitch_decks(user: Founder, db: Db):
     decks = db.scalars(select(PitchDeck).where(PitchDeck.user_id == user.id)).all()
@@ -366,6 +450,70 @@ def delete_pitch_deck(deck_id: str, user: Founder, db: Db):
         raise HTTPException(status_code=404, detail="Pitch deck not found")
     storage_key = deck.storage_key
     db.delete(deck)
+    db.commit()
+    delete_upload(storage_key)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/founders/me/startup-idea")
+def get_startup_idea_document(user: Founder, db: Db):
+    document = db.get(StartupIdeaDocument, user.id)
+    if document is None:
+        return {"available": False}
+    return {
+        "available": True,
+        "filename": document.filename,
+        "content_type": document.content_type,
+        "size_bytes": document.size_bytes,
+        "uploaded_at": document.uploaded_at.isoformat(),
+    }
+
+
+@router.post("/founders/me/startup-idea", status_code=status.HTTP_201_CREATED)
+async def upload_startup_idea_document(user: Founder, db: Db, file: UploadFile = File(...)):
+    _require_consent(db, user.id, "document_storage")
+    filename = sanitize_filename(file.filename or "startup-idea.pdf", "startup-idea.pdf")
+    content = await file.read(settings.max_upload_bytes + 1)
+    try:
+        storage_key, _ = store_pdf_upload(filename, file.content_type or "", content)
+    except ValueError as error:
+        raise HTTPException(status_code=415, detail=str(error)) from error
+
+    document = db.get(StartupIdeaDocument, user.id)
+    previous_key = document.storage_key if document else None
+    if document is None:
+        document = StartupIdeaDocument(user_id=user.id)
+        db.add(document)
+    document.filename = filename
+    document.storage_key = storage_key
+    document.content_type = file.content_type or ""
+    document.size_bytes = len(content)
+    document.uploaded_at = datetime.now(timezone.utc)
+    try:
+        db.commit()
+    except SQLAlchemyError as error:
+        db.rollback()
+        delete_upload(storage_key)
+        logger.exception("Startup idea PDF metadata could not be saved")
+        raise HTTPException(status_code=503, detail="Startup idea PDF could not be saved") from error
+    if previous_key:
+        delete_upload(previous_key)
+    return {
+        "available": True,
+        "filename": document.filename,
+        "content_type": document.content_type,
+        "size_bytes": document.size_bytes,
+        "uploaded_at": document.uploaded_at.isoformat(),
+    }
+
+
+@router.delete("/founders/me/startup-idea", status_code=status.HTTP_204_NO_CONTENT)
+def delete_startup_idea_document(user: Founder, db: Db):
+    document = db.get(StartupIdeaDocument, user.id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Startup idea PDF not found")
+    storage_key = document.storage_key
+    db.delete(document)
     db.commit()
     delete_upload(storage_key)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -493,6 +641,21 @@ def grant_consent(payload: ConsentInput, user: CurrentUser, db: Db):
 
 @router.get("/consents")
 def list_consents(user: CurrentUser, db: Db):
+    if user.role == "founder":
+        saved_purposes = set(db.scalars(
+            select(Consent.purpose).where(
+                Consent.user_id == user.id,
+                Consent.purpose.in_(FOUNDER_DEFAULT_CONSENT_PURPOSES),
+            )
+        ).all())
+        missing_purposes = set(FOUNDER_DEFAULT_CONSENT_PURPOSES) - saved_purposes
+        if missing_purposes:
+            db.add_all(
+                Consent(user_id=user.id, purpose=purpose, granted=True)
+                for purpose in FOUNDER_DEFAULT_CONSENT_PURPOSES
+                if purpose in missing_purposes
+            )
+            db.commit()
     events = db.scalars(
         select(Consent).where(Consent.user_id == user.id)
         .order_by(Consent.recorded_at.desc(), Consent.id.desc())
@@ -537,7 +700,7 @@ def _company_dataset(
     try:
         return documents.find_company_dataset(user_id, dataset_type)
     except PyMongoError as error:
-        logger.exception("Investor company data lookup failed")
+        logger.exception("Company data lookup failed")
         raise HTTPException(status_code=503, detail="Company data is temporarily unavailable") from error
 
 
@@ -547,7 +710,7 @@ def _save_company_dataset(
     try:
         documents.replace_company_dataset(user_id, dataset_type, document)
     except PyMongoError as error:
-        logger.exception("Investor company data update failed")
+        logger.exception("Company data update failed")
         raise HTTPException(status_code=503, detail="Company data could not be saved") from error
 
 
@@ -746,6 +909,110 @@ def delete_investor_testimonials(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.get("/founders/me/company-data")
+def get_founder_company_data(user: Founder, documents: DocumentStoreDependency):
+    sales = _company_dataset(documents, user.id, "founder_sales")
+    testimonials = _company_dataset(documents, user.id, "founder_testimonials")
+    return {
+        "sales": _company_dataset_public(sales, "rows"),
+        "testimonials": _company_dataset_public(testimonials, "items"),
+    }
+
+
+@router.post("/founders/me/company-sales", status_code=status.HTTP_201_CREATED)
+async def upload_founder_sales(
+    user: Founder, db: Db, documents: DocumentStoreDependency, file: UploadFile = File(...)
+):
+    _require_consent(db, user.id, "document_storage")
+    old_dataset = _company_dataset(documents, user.id, "founder_sales")
+    filename = sanitize_filename(file.filename or "sales.csv", "sales.csv")
+    content = await file.read(settings.max_upload_bytes + 1)
+    try:
+        rows = parse_sales_csv(content)
+        storage_key, _ = store_company_source(filename, file.content_type or "", content)
+    except ValueError as error:
+        raise HTTPException(status_code=415, detail=str(error)) from error
+    dataset = {
+        "filename": filename,
+        "uploaded_at": datetime.now(timezone.utc).isoformat(),
+        "storage_key": storage_key,
+        "rows": rows,
+    }
+    try:
+        _save_company_dataset(documents, user.id, "founder_sales", dataset)
+    except HTTPException:
+        delete_upload(storage_key)
+        raise
+    if old_dataset and old_dataset.get("storage_key"):
+        delete_upload(old_dataset["storage_key"])
+    return {"filename": filename, "record_count": len(rows)}
+
+
+@router.delete("/founders/me/company-sales", status_code=status.HTTP_204_NO_CONTENT)
+def delete_founder_sales(
+    user: Founder, db: Db, documents: DocumentStoreDependency
+):
+    _require_consent(db, user.id, "document_storage")
+    old_dataset = _company_dataset(documents, user.id, "founder_sales")
+    if old_dataset is None:
+        raise HTTPException(status_code=404, detail="Sales dataset not found")
+    try:
+        documents.delete_company_dataset(user.id, "founder_sales")
+    except PyMongoError as error:
+        logger.exception("Founder sales dataset deletion failed")
+        raise HTTPException(status_code=503, detail="Sales dataset could not be deleted") from error
+    if old_dataset.get("storage_key"):
+        delete_upload(old_dataset["storage_key"])
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/founders/me/company-testimonials", status_code=status.HTTP_201_CREATED)
+async def upload_founder_testimonials(
+    user: Founder, db: Db, documents: DocumentStoreDependency, file: UploadFile = File(...)
+):
+    _require_consent(db, user.id, "document_storage")
+    old_dataset = _company_dataset(documents, user.id, "founder_testimonials")
+    filename = sanitize_filename(file.filename or "testimonials.csv", "testimonials.csv")
+    content = await file.read(settings.max_upload_bytes + 1)
+    try:
+        items = parse_testimonials(content, filename)
+        storage_key, _ = store_company_source(filename, file.content_type or "", content)
+    except ValueError as error:
+        raise HTTPException(status_code=415, detail=str(error)) from error
+    dataset = {
+        "filename": filename,
+        "uploaded_at": datetime.now(timezone.utc).isoformat(),
+        "storage_key": storage_key,
+        "items": items,
+    }
+    try:
+        _save_company_dataset(documents, user.id, "founder_testimonials", dataset)
+    except HTTPException:
+        delete_upload(storage_key)
+        raise
+    if old_dataset and old_dataset.get("storage_key"):
+        delete_upload(old_dataset["storage_key"])
+    return {"filename": filename, "record_count": len(items)}
+
+
+@router.delete("/founders/me/company-testimonials", status_code=status.HTTP_204_NO_CONTENT)
+def delete_founder_testimonials(
+    user: Founder, db: Db, documents: DocumentStoreDependency
+):
+    _require_consent(db, user.id, "document_storage")
+    old_dataset = _company_dataset(documents, user.id, "founder_testimonials")
+    if old_dataset is None:
+        raise HTTPException(status_code=404, detail="Testimonials dataset not found")
+    try:
+        documents.delete_company_dataset(user.id, "founder_testimonials")
+    except PyMongoError as error:
+        logger.exception("Founder testimonials dataset deletion failed")
+        raise HTTPException(status_code=503, detail="Testimonials dataset could not be deleted") from error
+    if old_dataset.get("storage_key"):
+        delete_upload(old_dataset["storage_key"])
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/investors/me/fundability")
 def get_investor_fundability(
     user: Investor, db: Db, documents: DocumentStoreDependency
@@ -855,6 +1122,7 @@ def export_data(user: CurrentUser, db: Db, documents: DocumentStoreDependency):
         investor_company = db.get(InvestorCompanyData, user.id)
         startup = db.scalar(select(Startup).where(Startup.founder_id == user.id))
         preferences = db.get(InvestorPreference, user.id)
+        startup_idea = db.get(StartupIdeaDocument, user.id)
         funding_events = db.scalars(
             select(FundingEvent).join(Startup, FundingEvent.startup_id == Startup.id)
             .where(Startup.founder_id == user.id)
@@ -868,6 +1136,17 @@ def export_data(user: CurrentUser, db: Db, documents: DocumentStoreDependency):
                 "filename": deck.filename,
                 "content_base64": base64.b64encode(path.read_bytes()).decode() if path.exists() else None,
             })
+        startup_idea_path = (
+            Path(settings.upload_dir).resolve() / startup_idea.storage_key
+            if startup_idea else None
+        )
+        startup_idea_file = None if startup_idea is None else {
+            "filename": startup_idea.filename,
+            "content_base64": (
+                base64.b64encode(startup_idea_path.read_bytes()).decode()
+                if startup_idea_path and startup_idea_path.exists() else None
+            ),
+        }
         company_details_path = (
             Path(settings.upload_dir).resolve() / investor_company.storage_key
             if investor_company else None
@@ -876,7 +1155,9 @@ def export_data(user: CurrentUser, db: Db, documents: DocumentStoreDependency):
         company_documents = documents.find_user_documents(user.id)
         for document in company_documents:
             storage_key = document.get("storage_key")
-            if document.get("dataset_type") in {"sales", "testimonials"} and storage_key:
+            if document.get("dataset_type") in {
+                "sales", "testimonials", "founder_sales", "founder_testimonials"
+            } and storage_key:
                 path = Path(settings.upload_dir).resolve() / storage_key
                 company_source_files.append({
                     "filename": document.get("filename"),
@@ -940,6 +1221,7 @@ def export_data(user: CurrentUser, db: Db, documents: DocumentStoreDependency):
                 ).all()
             ],
             "pitch_deck_files": files,
+            "startup_idea_file": startup_idea_file,
             "company_source_files": company_source_files,
             "document_store": company_documents,
         }
@@ -953,14 +1235,19 @@ def erase_account(user: CurrentUser, db: Db, documents: DocumentStoreDependency)
     try:
         decks = db.scalars(select(PitchDeck).where(PitchDeck.user_id == user.id)).all()
         company = db.get(InvestorCompanyData, user.id)
+        startup_idea = db.get(StartupIdeaDocument, user.id)
         company_documents = documents.find_user_documents(user.id)
         documents.erase_user_documents(user.id)
         for deck in decks:
             delete_upload(deck.storage_key)
         if company:
             delete_upload(company.storage_key)
+        if startup_idea:
+            delete_upload(startup_idea.storage_key)
         for document in company_documents:
-            if document.get("dataset_type") in {"sales", "testimonials"}:
+            if document.get("dataset_type") in {
+                "sales", "testimonials", "founder_sales", "founder_testimonials"
+            }:
                 storage_key = document.get("storage_key")
                 if storage_key:
                     delete_upload(storage_key)
@@ -968,7 +1255,9 @@ def erase_account(user: CurrentUser, db: Db, documents: DocumentStoreDependency)
         logger.exception("Account erasure failed before relational commit")
         raise HTTPException(status_code=503, detail="Erasure is incomplete; retry after dependent stores recover") from error
     try:
-        for model in (Consent, PredictionJob, PitchDeck, Notification, SupportTicket):
+        for model in (
+            Consent, PredictionJob, PitchDeck, StartupIdeaDocument, Notification, SupportTicket
+        ):
             db.execute(delete(model).where(model.user_id == user.id))
         db.execute(delete(InvestorMatch).where(InvestorMatch.investor_id == user.id))
         db.delete(user)

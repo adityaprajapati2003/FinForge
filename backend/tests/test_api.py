@@ -1,6 +1,9 @@
-from sqlalchemy import select
+from pathlib import Path
 
-from app.models import InvestorMatch, Notification, User
+from sqlalchemy import delete, select
+
+from app.core.config import settings
+from app.models import Consent, InvestorMatch, Notification, StartupIdeaDocument, User
 
 
 PASSWORD = "strong-pass-12345"
@@ -48,8 +51,13 @@ def test_auth_profile_startup_and_role_authorization(client):
     assert api.get("/api/v1/founders/me/profile").status_code == 401
     assert api.get("/api/v1/founders/me/profile", headers=investor_headers).status_code == 403
     updated = api.put("/api/v1/founders/me/profile", headers=founder_headers,
-                      json={"display_name": "A Founder", "contact_data": {"phone": "private"}})
+                      json={"display_name": "A Founder", "contact_data": {
+                          "phone": "private", "linkedin": "https://linkedin.com/in/founder"
+                      }})
     assert updated.status_code == 200
+    assert api.get(
+        "/api/v1/founders/me/profile", headers=founder_headers
+    ).json()["contact_data"]["linkedin"] == "https://linkedin.com/in/founder"
     created = api.post("/api/v1/startups", headers=founder_headers, json=startup_payload())
     assert created.status_code == 201
     startup_id = created.json()["startup_id"]
@@ -64,7 +72,7 @@ def test_auth_validation_and_duplicate_registration(client):
     assert api.post("/api/v1/auth/register", json={
         "email": "bad", "password": "short", "role": "admin", "consents": []
     }).status_code == 422
-    register(api, "same@example.in", "founder")
+    _headers, user_id = register(api, "same@example.in", "founder")
     assert api.post("/api/v1/auth/register", json={
         "email": "same@example.in", "password": PASSWORD, "role": "founder",
         "consents": [{"purpose": "account_storage", "granted": True}],
@@ -72,16 +80,84 @@ def test_auth_validation_and_duplicate_registration(client):
     assert api.post("/api/v1/auth/token", json={
         "email": "same@example.in", "password": "wrong"
     }).status_code == 401
+    login_with_stale_bearer = api.post(
+        "/api/v1/auth/token",
+        headers={"Authorization": "Bearer malformed-stale-token"},
+        json={"email": "same@example.in", "password": PASSWORD},
+    )
+    assert login_with_stale_bearer.status_code == 200
+    current_user = api.get("/api/v1/auth/me", headers={
+        "Authorization": f"Bearer {login_with_stale_bearer.json()['access_token']}",
+    })
+    assert current_user.status_code == 200
+    assert current_user.json()["user_id"] == user_id
+    assert api.get("/api/v1/auth/me", headers={
+        "Authorization": "Bearer malformed-stale-token",
+    }).status_code == 401
+
+
+def test_founder_consent_defaults_are_persisted_and_never_override_opt_out(client):
+    api, factory = client
+    founder_headers, founder_id = register(api, "default-consents@example.in", "founder")
+    defaults = {"profile_storage", "profile_discovery", "model_scoring", "document_storage"}
+
+    with factory() as db:
+        saved = db.scalars(select(Consent).where(
+            Consent.user_id == founder_id,
+            Consent.purpose.in_(defaults),
+        )).all()
+        assert {item.purpose for item in saved} == defaults
+        assert all(item.granted for item in saved)
+
+        # Simulate a legacy founder account created before these defaults existed.
+        db.execute(delete(Consent).where(
+            Consent.user_id == founder_id,
+            Consent.purpose.in_(defaults),
+        ))
+        db.commit()
+
+    assert api.get("/api/v1/consents").status_code == 401
+    initialized = api.get("/api/v1/consents", headers=founder_headers).json()
+    assert {
+        item["purpose"]: item["granted"]
+        for item in initialized if item["purpose"] in defaults
+    } == {purpose: True for purpose in defaults}
+
+    assert api.delete(
+        "/api/v1/consents/profile_discovery", headers=founder_headers
+    ).json()["granted"] is False
+    with factory() as db:
+        db.execute(delete(Consent).where(
+            Consent.user_id == founder_id,
+            Consent.purpose.in_({"profile_storage", "model_scoring", "document_storage"}),
+        ))
+        db.commit()
+    reinitialized = api.get("/api/v1/consents", headers=founder_headers).json()
+    assert {
+        item["purpose"]: item["granted"]
+        for item in reinitialized if item["purpose"] in defaults
+    } == {
+        "profile_storage": True,
+        "profile_discovery": False,
+        "model_scoring": True,
+        "document_storage": True,
+    }
+
+    investor_headers, _ = register(api, "investor-defaults@example.in", "investor")
+    investor_consents = api.get("/api/v1/consents", headers=investor_headers).json()
+    assert not defaults.intersection(item["purpose"] for item in investor_consents)
 
 
 def test_purpose_specific_consents_gate_profile_and_discovery(client):
     api, _factory = client
     founder_headers, _ = register(api, "consentfounder@example.in", "founder")
+    api.delete("/api/v1/consents/profile_storage", headers=founder_headers)
     assert api.post("/api/v1/startups", headers=founder_headers,
                     json=startup_payload(profile_visibility="private")).status_code == 403
     grant(api, founder_headers, "profile_storage")
     assert api.post("/api/v1/startups", headers=founder_headers,
                     json=startup_payload(profile_visibility="private")).status_code == 201
+    api.delete("/api/v1/consents/profile_discovery", headers=founder_headers)
     assert api.put("/api/v1/startups/me", headers=founder_headers,
                    json=startup_payload(profile_visibility="public")).status_code == 403
     grant(api, founder_headers, "profile_discovery")
@@ -122,6 +198,41 @@ def test_investor_preferences_and_ranked_matches(client):
     }).status_code == 422
 
 
+def test_founder_navigator_only_returns_opted_in_investor_theses(client):
+    api, _factory = client
+    founder_headers, _ = register(api, "navigatorfounder@example.in", "founder")
+    investor_headers, _ = register(api, "navigatorinvestor@example.in", "investor")
+    grant(api, founder_headers, "profile_storage")
+    grant(api, founder_headers, "profile_discovery")
+    grant(api, investor_headers, "investor_matching")
+    api.post("/api/v1/startups", headers=founder_headers, json=startup_payload())
+    preference = {
+        "stages": ["seed"], "subsectors": ["payments"], "geographies": ["India"],
+        "ticket_min": 1, "ticket_max": 5, "thesis_terms": ["merchant"],
+    }
+    assert api.put(
+        "/api/v1/investors/me/preferences", headers=investor_headers, json=preference
+    ).status_code == 200
+    assert api.get(
+        "/api/v1/founders/me/investor-matches", headers=founder_headers
+    ).json()["matches"] == []
+
+    grant(api, investor_headers, "investor_discovery")
+    response = api.get("/api/v1/founders/me/investor-matches", headers=founder_headers)
+    assert response.status_code == 200
+    match = response.json()["matches"][0]
+    assert match["name"] == "Investor on FinForge"
+    assert match["compatibility_score"] > 0
+    assert "email" not in match
+    assert "investor_id" not in match
+    assert "contact details are not shared" in response.json()["disclaimer"]
+
+    api.delete("/api/v1/consents/profile_discovery", headers=founder_headers)
+    assert api.get(
+        "/api/v1/founders/me/investor-matches", headers=founder_headers
+    ).status_code == 403
+
+
 def test_pitch_upload_metadata_and_validation(client):
     api, _factory = client
     headers, _ = register(api, "deck@example.in", "founder")
@@ -138,6 +249,108 @@ def test_pitch_upload_metadata_and_validation(client):
     assert api.get(f"/api/v1/pitch-decks/{deck_id}", headers=headers).json()["status"] == "uploaded"
     other, _ = register(api, "other@example.in", "founder")
     assert api.get(f"/api/v1/pitch-decks/{deck_id}", headers=other).status_code == 404
+
+
+def test_founder_onboarding_documents_and_optional_company_data(client):
+    api, factory = client
+    headers, founder_id = register(api, "onboarding@example.in", "founder")
+    other, _ = register(api, "onboarding-other@example.in", "founder")
+    investor, _ = register(api, "onboarding-investor@example.in", "investor")
+
+    assert api.get("/api/v1/founders/me/startup-idea", headers=headers).json() == {
+        "available": False
+    }
+    api.delete("/api/v1/consents/document_storage", headers=headers)
+    assert api.post("/api/v1/founders/me/startup-idea", headers=headers, files={
+        "file": ("idea.pdf", b"%PDF-1.7 idea", "application/pdf")
+    }).status_code == 403
+    grant(api, headers, "document_storage")
+
+    invalid_pdf = api.post("/api/v1/founders/me/startup-idea", headers=headers, files={
+        "file": ("idea.pdf", b"not a pdf", "application/pdf")
+    })
+    assert invalid_pdf.status_code == 415
+    idea = api.post("/api/v1/founders/me/startup-idea", headers=headers, files={
+        "file": ("idea.pdf", b"%PDF-1.7 idea", "application/pdf")
+    })
+    assert idea.status_code == 201
+    assert idea.json()["available"] is True
+    with factory() as session:
+        original_key = session.get(StartupIdeaDocument, founder_id).storage_key
+    original_path = Path(settings.upload_dir) / original_key
+    assert original_path.is_file()
+    replacement = api.post("/api/v1/founders/me/startup-idea", headers=headers, files={
+        "file": ("idea-revised.pdf", b"%PDF-1.7 revised idea", "application/pdf")
+    })
+    assert replacement.status_code == 201
+    assert not original_path.exists()
+    with factory() as session:
+        replacement_key = session.get(StartupIdeaDocument, founder_id).storage_key
+    replacement_path = Path(settings.upload_dir) / replacement_key
+    assert api.get("/api/v1/founders/me/startup-idea", headers=other).json() == {
+        "available": False
+    }
+    assert api.get("/api/v1/founders/me/startup-idea", headers=investor).status_code == 403
+
+    deck = api.post("/api/v1/pitch-decks", headers=headers, files={
+        "file": ("deck.pdf", b"%PDF-1.7 deck", "application/pdf")
+    })
+    assert deck.status_code == 201
+
+    sales = api.post("/api/v1/founders/me/company-sales", headers=headers, files={
+        "file": ("sales.csv", b"\n".join([
+            b"Month,Revenue", b"2025-01,100", b"2025-02,150",
+        ]), "text/csv")
+    })
+    assert sales.status_code == 201
+    synthetic_sales = api.post("/api/v1/founders/me/company-sales", headers=headers, files={
+        "file": (
+            "synthetic.csv",
+            b"\n".join([
+                b"Month,Revenue,Data_Classification",
+                b"2025-01,100,Synthetic estimate",
+                b"2025-02,150,Synthetic estimate",
+            ]),
+            "text/csv",
+        )
+    })
+    assert synthetic_sales.status_code == 415
+
+    testimonials = api.post("/api/v1/founders/me/company-testimonials", headers=headers, files={
+        "file": ("feedback.csv", b"\n".join([
+            b"testimonial", b"\"The service is helpful\"",
+        ]), "text/csv")
+    })
+    assert testimonials.status_code == 201
+    synthetic_testimonials = api.post(
+        "/api/v1/founders/me/company-testimonials",
+        headers=headers,
+        files={
+            "file": (
+                "fictional.csv",
+                b"\n".join([
+                    b"testimonial,disclosure",
+                    b"\"Example quote\",Fictional illustrative testimonial",
+                ]),
+                "text/csv",
+            )
+        },
+    )
+    assert synthetic_testimonials.status_code == 415
+
+    company_data = api.get("/api/v1/founders/me/company-data", headers=headers).json()
+    assert company_data["sales"]["record_count"] == 2
+    assert company_data["testimonials"]["record_count"] == 1
+    exported = api.get("/api/v1/privacy/export", headers=headers).json()
+    assert exported["startup_idea_file"]["filename"] == "idea-revised.pdf"
+    assert len(exported["company_source_files"]) == 2
+    with factory() as session:
+        assert session.get(StartupIdeaDocument, founder_id) is not None
+
+    assert api.delete("/api/v1/privacy/account", headers=headers).status_code == 204
+    assert not replacement_path.exists()
+    with factory() as session:
+        assert session.get(StartupIdeaDocument, founder_id) is None
 
 
 def test_score_jobs_keep_readiness_separate_and_handle_queue_failures(client, monkeypatch):
@@ -397,6 +610,7 @@ def test_celery_task_marks_missing_model_as_failed(client, monkeypatch, tmp_path
     headers, _ = register(api, "worker@example.in", "founder")
     grant(api, headers, "profile_storage")
     api.post("/api/v1/startups", headers=headers, json=startup_payload(profile_visibility="private"))
+    api.delete("/api/v1/consents/model_scoring", headers=headers)
     captured = []
     monkeypatch.setattr("app.api.v1.router.score_startup.delay", lambda job_id: captured.append(job_id))
     accepted = api.post("/api/v1/scores/predict", headers=headers)

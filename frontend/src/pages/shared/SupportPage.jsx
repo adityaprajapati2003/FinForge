@@ -77,7 +77,6 @@ export default function SupportPage() {
               <option value="uploads">Pitch Decks &amp; Evidence</option>
               <option value="dashboard">Workspace &amp; Readiness</option>
               <option value="fundability">Raise Outlook</option>
-              <option value="ai_agent">AI Assistant</option>
               <option value="account">Account &amp; Privacy</option>
               <option value="other">Other</option>
             </select>

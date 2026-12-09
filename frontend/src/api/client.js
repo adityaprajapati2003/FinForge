@@ -25,7 +25,10 @@ export function getToken() {
 export async function request(path, options = {}) {
   const headers = new Headers(options.headers || {});
   const token = getToken();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const requestPath = path.split("?")[0].replace(/\/+$/, "") || "/";
+  const isPublicAuthRequest = ["/auth/token", "/auth/register"].includes(requestPath);
+  if (isPublicAuthRequest) headers.delete("Authorization");
+  else if (token) headers.set("Authorization", `Bearer ${token}`);
   const bodyIsForm = options.body instanceof FormData;
   if (options.body && !bodyIsForm && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -45,6 +48,19 @@ export async function request(path, options = {}) {
     ? await response.json()
     : await response.text();
   if (!response.ok) {
+    if (
+      response.status === 401
+      && typeof payload === "object"
+      && payload?.detail === "Invalid or expired token"
+      && token
+      && getToken() === token
+      && headers.get("Authorization") === `Bearer ${token}`
+    ) {
+      clearToken();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("finforge:auth-expired"));
+      }
+    }
     const message = typeof payload === "object" && payload?.detail
       ? payload.detail
       : `Request failed (${response.status})`;
