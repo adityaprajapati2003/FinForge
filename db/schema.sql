@@ -13,6 +13,19 @@ CREATE TABLE founder_profiles (
   display_name VARCHAR(120) NOT NULL DEFAULT '',
   contact_data JSONB NOT NULL DEFAULT '{}'::jsonb
 );
+CREATE TABLE investor_profiles (
+  user_id VARCHAR(36) PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  display_name VARCHAR(120) NOT NULL DEFAULT '',
+  contact_data JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE TABLE investor_company_data (
+  user_id VARCHAR(36) PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  company_name VARCHAR(160) NOT NULL,
+  details_filename VARCHAR(255) NOT NULL,
+  storage_key VARCHAR(512) NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  uploaded_at TIMESTAMPTZ NOT NULL
+);
 CREATE TABLE startups (
   id VARCHAR(36) PRIMARY KEY,
   founder_id VARCHAR(36) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -96,3 +109,14 @@ CREATE TABLE notifications (
   created_at TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX ix_notifications_user_id ON notifications(user_id);
+CREATE TABLE support_tickets (
+  id VARCHAR(36) PRIMARY KEY,
+  user_id VARCHAR(36) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  category VARCHAR(60) NOT NULL,
+  subject VARCHAR(160) NOT NULL,
+  description TEXT NOT NULL,
+  context_page VARCHAR(120) NOT NULL DEFAULT '',
+  status VARCHAR(24) NOT NULL DEFAULT 'open',
+  created_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX ix_support_tickets_user_id ON support_tickets(user_id);

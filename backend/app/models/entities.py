@@ -22,6 +22,8 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(20), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     founder_profile: Mapped["FounderProfile | None"] = relationship(back_populates="user", cascade="all, delete-orphan")
+    investor_profile: Mapped["InvestorProfile | None"] = relationship(back_populates="user", cascade="all, delete-orphan")
+    investor_company_data: Mapped["InvestorCompanyData | None"] = relationship(back_populates="user", cascade="all, delete-orphan")
     startup: Mapped["Startup | None"] = relationship(back_populates="founder", cascade="all, delete-orphan")
     investor_preference: Mapped["InvestorPreference | None"] = relationship(back_populates="user", cascade="all, delete-orphan")
 
@@ -32,6 +34,25 @@ class FounderProfile(Base):
     display_name: Mapped[str] = mapped_column(String(120), default="")
     contact_data: Mapped[dict] = mapped_column(JSONType, default=dict)
     user: Mapped[User] = relationship(back_populates="founder_profile")
+
+
+class InvestorProfile(Base):
+    __tablename__ = "investor_profiles"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(120), default="")
+    contact_data: Mapped[dict] = mapped_column(JSONType, default=dict)
+    user: Mapped[User] = relationship(back_populates="investor_profile")
+
+
+class InvestorCompanyData(Base):
+    __tablename__ = "investor_company_data"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    company_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    details_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    user: Mapped[User] = relationship(back_populates="investor_company_data")
 
 
 class Startup(Base):
@@ -125,4 +146,16 @@ class Notification(Base):
     title: Mapped[str] = mapped_column(String(160))
     body: Mapped[str] = mapped_column(Text, default="")
     read: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SupportTicket(Base):
+    __tablename__ = "support_tickets"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    category: Mapped[str] = mapped_column(String(60))
+    subject: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(Text)
+    context_page: Mapped[str] = mapped_column(String(120), default="")
+    status: Mapped[str] = mapped_column(String(24), default="open")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

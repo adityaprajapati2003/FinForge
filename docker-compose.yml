@@ -68,6 +68,13 @@ services:
       MODEL_VERSION: ${MODEL_VERSION:-1.0.0}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
       MLFLOW_TRACKING_URI: http://mlflow:5000
+      AI_PROVIDER: ${AI_PROVIDER:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
+      XAI_API_KEY: ${XAI_API_KEY:-}
+      XAI_BASE_URL: ${XAI_BASE_URL:-https://api.x.ai/v1}
+      XAI_MODEL: ${XAI_MODEL:-}
+      AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-30}
     volumes:
       - pitch-decks:/app/var/uploads
       - model-data:/app/models

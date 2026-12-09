@@ -45,6 +45,40 @@ Fundable keeps three outputs strictly independent so that operational hygiene an
 * **Seed Data:** The MongoDB seed contains only labeled generated demo points; there are no default user accounts.
 * **Stopping Services:** Run `docker compose down` to stop containers while preserving data. Avoid adding `-v` unless you intend to wipe local volumes.
 
+### Environment Variables (`.env.example`)
+Copy `.env.example` to `.env` and set strong local secrets before starting Compose:
+* **PostgreSQL:** `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `DATABASE_URL`
+* **MongoDB:** `MONGO_INITDB_ROOT_USERNAME`, `MONGO_INITDB_ROOT_PASSWORD`, `MONGODB_DATABASE`, `MONGODB_URI`
+* **Auth & CORS:** `JWT_SECRET_KEY` (at least 32 characters), `JWT_EXPIRY_MINUTES`, `CORS_ORIGINS`, `FRONTEND_PORT`
+* **Storage & ML:** `REDIS_URL`, `UPLOAD_DIR`, `MAX_UPLOAD_BYTES`, `RETENTION_DAYS`, `MODEL_DIR`, `MODEL_VERSION`, `MLFLOW_TRACKING_URI`
+* **Optional AI Provider (server-side only):** `AI_PROVIDER` (`ollama` or `xai`), `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `XAI_API_KEY`, `XAI_BASE_URL`, `XAI_MODEL`, `AI_TIMEOUT_SECONDS`
+
+### Optional Ollama / xAI Setup
+* **Local Ollama:** Run Ollama locally, pull a model (e.g. `ollama pull llama3.2`), and set `AI_PROVIDER=ollama`, `OLLAMA_BASE_URL=http://host.docker.internal:11434` (in Docker) or `http://localhost:11434` (local Python), and `OLLAMA_MODEL=llama3.2`.
+* **Optional xAI/Grok:** Set `AI_PROVIDER=xai`, `XAI_API_KEY=<your-key>`, and `XAI_MODEL=grok-3-mini` in `.env` (never expose provider keys in frontend code).
+* When `AI_PROVIDER` is unset, `GET /api/v1/ai/status` reports unavailable, deterministic uploaded-data metric summaries continue to work with source citations, and open-ended AI agent queries return HTTP `503` instead of fabricated responses.
+
+### Database Migrations & Inspection
+Run Alembic migrations locally from `backend/` (with `PYTHONPATH=backend:.` and `DATABASE_URL` set):
+```powershell
+Set-Location backend
+alembic current
+alembic history
+alembic upgrade head
+```
+
+Inspect PostgreSQL and MongoDB inside running Docker Compose services:
+```powershell
+# PostgreSQL tables and row counts
+docker compose exec postgres psql -U fundability -d fundability -c "\dt"
+docker compose exec postgres psql -U fundability -d fundability -c "SELECT id, email, role, created_at FROM users;"
+docker compose exec postgres psql -U fundability -d fundability -c "SELECT user_id, company_name, details_filename, size_bytes FROM investor_company_data;"
+docker compose exec postgres psql -U fundability -d fundability -c "SELECT id, category, subject, status, created_at FROM support_tickets;"
+
+# MongoDB collections and investor company datasets
+docker compose exec mongodb mongosh -u fundability -p "$env:MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin fundability --eval "db.getCollectionNames(); db.company_datasets.find({}, {owner_user_id:1, dataset_type:1, filename:1, uploaded_at:1});"
+```
+
 ---
 
 ## Run Tests & Builds Without Docker
@@ -72,7 +106,7 @@ npm run build
 
 | Component / Store | Responsibility |
 | :--- | :--- |
-| **PostgreSQL** | Source of truth for users, roles, founder/startup profiles, funding events, investor preferences, ranked-match snapshots, consents, scoring jobs/results, deck metadata, and notifications. |
+| **PostgreSQL** | Source of truth for users, roles, founder/startup profiles, investor profiles/company PDF metadata, funding events, investor preferences, ranked-match snapshots, consents, scoring jobs/results, deck metadata, support tickets, and notifications. |
 | **MongoDB** | Flexible raw JSON and extraction-shaped artifacts (does not duplicate relational entities). |
 | **File Storage** | Binary pitch-deck files. |
 | **Redis & Celery** | Asynchronous scoring queue; job state is persisted in PostgreSQL. |
@@ -84,6 +118,12 @@ npm run build
 ---
 
 ## Data & ML Pipeline
+
+### Investor Company-Data Workspace
+* Investor profiles and required company-PDF metadata are stored in PostgreSQL; uploaded PDF, sales CSV, and testimonial source files use the configured persistent file volume. Validated sales rows and customer statements are stored as owner-scoped MongoDB ingestion artifacts.
+* The investor dashboard remains locked until a company-details PDF is uploaded. Company analysis additionally requires sales and testimonial uploads and reports only calculations from those user-provided records; the PDF is stored but is not text-extracted.
+* CSV validation accepts the supplied monthly-sales schema, including `Monthly_Sales_INR`, transaction/customer counts, churn/retention, and revenue-per-customer fields. Rows or testimonials explicitly disclosed as synthetic, fictional, or illustrative are rejected rather than scored as company evidence.
+* No validated investor-company fundability model or email-verification service is configured. The workspace therefore shows source-reported metrics, derived calculations, explainable factors, and evidence-linked recommendations—never a fabricated fundability probability or accuracy. Generative AI answers require configuring `AI_PROVIDER=ollama` or `AI_PROVIDER=xai`; when unconfigured, open-ended AI queries return HTTP `503`. Email changes remain unavailable; password changes require the current password.
 
 ### JSON-to-CSV Ingestion
 Run the repeatable ingestion pipeline to preserve raw inputs and output a processed CSV alongside a validation report (schema, missingness, duplicates, date ranges, and conversion errors):

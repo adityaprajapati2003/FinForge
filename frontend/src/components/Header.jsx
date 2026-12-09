@@ -18,7 +18,15 @@ export default function Header() {
           <a href="/#top" onClick={() => setMenuOpen(false)}>Home</a>
           <a href="/#signals" onClick={() => setMenuOpen(false)}>How It Helps</a>
           <a href="/#taxonomy" onClick={() => setMenuOpen(false)}>What We Look At</a>
-          <a href="/#how-it-works" onClick={() => setMenuOpen(false)}>Getting Started</a>
+          {!auth.token && <a href="/#how-it-works" onClick={() => setMenuOpen(false)}>Getting Started</a>}
+          {auth.token && role === "founder" && (
+            <>
+              <Link to="/upload" onClick={() => setMenuOpen(false)}>Pitch Decks</Link>
+              <Link to="/assistant" onClick={() => setMenuOpen(false)}>Assistant</Link>
+              <Link to="/support" onClick={() => setMenuOpen(false)}>Support</Link>
+            </>
+          )}
+          {auth.token && <Link to="/notifications" onClick={() => setMenuOpen(false)}>Notifications</Link>}
           {auth.token && <Link to="/analytics" onClick={() => setMenuOpen(false)}>Analytics</Link>}
         </nav>
 

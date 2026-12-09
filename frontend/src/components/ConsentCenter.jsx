@@ -10,10 +10,11 @@ export default function ConsentCenter() {
     ["model_scoring", "Generate a 12-month fundraising outlook from my profile"],
     ["document_storage", "Store my uploaded pitch decks securely"],
     ["investor_matching", "Rank startups based on my investment preferences"],
+    ["company_data_storage", "Store my uploaded company documents and analysis data"],
   ];
   const role = sessionStorage.getItem("finforge.session.role");
   const purposes = allPurposes.filter(([purpose]) => role === "investor"
-    ? purpose === "investor_matching"
+    ? ["investor_matching", "company_data_storage"].includes(purpose)
     : purpose !== "investor_matching");
   useEffect(() => {
     request("/consents").then((items) => {

@@ -14,6 +14,13 @@ class Settings(BaseSettings):
     model_dir: str = "models"
     model_version: str = "1.0.0"
     cors_origins: str = "http://localhost:5173"
+    ai_provider: str = ""
+    ollama_base_url: str = ""
+    ollama_model: str = ""
+    xai_api_key: str = ""
+    xai_base_url: str = "https://api.x.ai/v1"
+    xai_model: str = ""
+    ai_timeout_seconds: float = 30.0
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

@@ -1,6 +1,6 @@
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 
 class RegisterRequest(BaseModel):
@@ -30,6 +30,52 @@ class TokenResponse(BaseModel):
 class FounderProfileInput(BaseModel):
     display_name: str = Field(min_length=1, max_length=120)
     contact_data: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("display_name")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Display name is required")
+        return cleaned
+
+
+class InvestorProfileInput(BaseModel):
+    display_name: str = Field(min_length=1, max_length=120)
+    contact_data: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("display_name")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Display name is required")
+        return cleaned
+
+
+class ChangePasswordInput(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+
+
+class SupportTicketInput(BaseModel):
+    category: Literal["uploads", "dashboard", "fundability", "ai_agent", "account", "other"]
+    subject: str = Field(min_length=4, max_length=160)
+    description: str = Field(min_length=10, max_length=4000)
+    context_page: str = Field(default="", max_length=120)
+
+    @field_validator("subject", "description", "context_page")
+    @classmethod
+    def strip_text(cls, value: str) -> str:
+        return value.strip()
+
+    @model_validator(mode="after")
+    def non_empty_fields(self):
+        if len(self.subject) < 4:
+            raise ValueError("Subject must be at least 4 characters")
+        if len(self.description) < 10:
+            raise ValueError("Description must be at least 10 characters")
+        return self
 
 
 class StartupInput(BaseModel):
