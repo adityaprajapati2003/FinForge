@@ -21,12 +21,14 @@ export function AuthProvider({ children }) {
   }, []);
   const auth = useMemo(() => ({
     token,
-    signIn(value) {
+    signIn(value, role) {
       saveToken(value);
+      if (role) sessionStorage.setItem("finforge.session.role", role);
       setToken(value);
     },
     signOut() {
       clearToken();
+      sessionStorage.removeItem("finforge.session.role");
       setToken(null);
     },
   }), [token]);

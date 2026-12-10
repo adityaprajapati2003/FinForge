@@ -36,7 +36,9 @@ describe("founder consent settings", () => {
     expect(INVESTOR_CONSENTS.map(([purpose]) => purpose)).toEqual([
       "investor_matching",
       "investor_discovery",
+      "investor_profile_sharing",
       "company_data_storage",
+      "product_updates",
     ]);
     expect(CONSENT_DISCLAIMER)
       .toBe("This platform offers decision support, not legal, tax, or investment advice.");

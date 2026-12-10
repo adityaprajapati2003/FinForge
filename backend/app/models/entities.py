@@ -1,7 +1,8 @@
 from datetime import datetime, timezone
+from decimal import Decimal
 from uuid import uuid4
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, JSON, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -63,7 +64,9 @@ class Startup(Base):
     stage: Mapped[str] = mapped_column(String(40))
     subsector: Mapped[str] = mapped_column(String(80))
     geography: Mapped[str] = mapped_column(String(80), default="India")
-    raise_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    raise_amount: Mapped[Decimal | None] = mapped_column(Numeric(20, 2), nullable=True)
+    raise_amount_original: Mapped[Decimal | None] = mapped_column(Numeric(20, 8), nullable=True)
+    raise_amount_original_unit: Mapped[str | None] = mapped_column(String(20), nullable=True)
     thesis: Mapped[str] = mapped_column(Text, default="")
     profile_visibility: Mapped[str] = mapped_column(String(20), default="private")
     evidence: Mapped[dict] = mapped_column(JSONType, default=dict)
@@ -88,8 +91,8 @@ class InvestorPreference(Base):
     stages: Mapped[list] = mapped_column(JSONType, default=list)
     subsectors: Mapped[list] = mapped_column(JSONType, default=list)
     geographies: Mapped[list] = mapped_column(JSONType, default=list)
-    ticket_min: Mapped[float | None] = mapped_column(Float, nullable=True)
-    ticket_max: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ticket_min: Mapped[Decimal | None] = mapped_column(Numeric(20, 2), nullable=True)
+    ticket_max: Mapped[Decimal | None] = mapped_column(Numeric(20, 2), nullable=True)
     thesis_terms: Mapped[list] = mapped_column(JSONType, default=list)
     user: Mapped[User] = relationship(back_populates="investor_preference")
 
@@ -106,6 +109,88 @@ class InvestorMatch(Base):
     criteria: Mapped[dict] = mapped_column(JSONType, default=dict)
     reasons: Mapped[list] = mapped_column(JSONType, default=list)
     computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class InvestorInvestmentTransaction(Base):
+    __tablename__ = "investor_investment_transactions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    investor_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    startup_id: Mapped[str] = mapped_column(ForeignKey("startups.id", ondelete="CASCADE"), index=True)
+    transaction_type: Mapped[str] = mapped_column(String(24))
+    amount: Mapped[Decimal] = mapped_column(Numeric(20, 2))
+    cost_basis: Mapped[Decimal | None] = mapped_column(Numeric(20, 2), nullable=True)
+    currency: Mapped[str] = mapped_column(String(3), default="INR")
+    transacted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    source_note: Mapped[str] = mapped_column(Text, default="")
+    verification_status: Mapped[str] = mapped_column(String(24), default="unverified")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class InvestorValuation(Base):
+    __tablename__ = "investor_valuations"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    investor_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    startup_id: Mapped[str] = mapped_column(ForeignKey("startups.id", ondelete="CASCADE"), index=True)
+    value: Mapped[Decimal] = mapped_column(Numeric(20, 2))
+    currency: Mapped[str] = mapped_column(String(3), default="INR")
+    valued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    source_note: Mapped[str] = mapped_column(Text, default="")
+    verification_status: Mapped[str] = mapped_column(String(24), default="unverified")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class InvestorPipelineDeal(Base):
+    __tablename__ = "investor_pipeline_deals"
+    __table_args__ = (UniqueConstraint("investor_id", "startup_id", name="uq_investor_pipeline_startup"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    investor_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    startup_id: Mapped[str] = mapped_column(ForeignKey("startups.id", ondelete="CASCADE"), index=True)
+    stage: Mapped[str] = mapped_column(String(24), default="sourced")
+    note: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class InvestorWatchlistItem(Base):
+    __tablename__ = "investor_watchlist_items"
+    __table_args__ = (UniqueConstraint("investor_id", "startup_id", name="uq_investor_watchlist_startup"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    investor_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    startup_id: Mapped[str] = mapped_column(ForeignKey("startups.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class InvestorActivity(Base):
+    __tablename__ = "investor_activity"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    investor_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    activity_type: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str] = mapped_column(String(160))
+    detail: Mapped[str] = mapped_column(Text, default="")
+    startup_id: Mapped[str | None] = mapped_column(ForeignKey("startups.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class InvestorAssistantInteraction(Base):
+    __tablename__ = "investor_assistant_interactions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    investor_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    question: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str] = mapped_column(Text)
+    citations: Mapped[list] = mapped_column(JSONType, default=list)
+    grounding_status: Mapped[str] = mapped_column(String(64))
+    provider: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class InvestorDiligenceNote(Base):
+    __tablename__ = "investor_diligence_notes"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    investor_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    startup_id: Mapped[str] = mapped_column(ForeignKey("startups.id", ondelete="CASCADE"), index=True)
+    content: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Consent(Base):

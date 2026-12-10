@@ -23,7 +23,7 @@ services:
       - mongo-data:/data/db
       - ./db/seed/mongo-init.js:/docker-entrypoint-initdb.d/01-seed.js:ro
     healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      test: ["CMD-SHELL", "mongosh --quiet --username \"$${MONGO_INITDB_ROOT_USERNAME}\" --password \"$${MONGO_INITDB_ROOT_PASSWORD}\" --authenticationDatabase admin --eval \"db.adminCommand('ping').ok\""]
       interval: 8s
       timeout: 5s
       retries: 20

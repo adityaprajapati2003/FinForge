@@ -3,9 +3,16 @@ from app.models.entities import (
     FundingEvent,
     FounderProfile,
     InvestorCompanyData,
+    InvestorActivity,
+    InvestorAssistantInteraction,
+    InvestorDiligenceNote,
+    InvestorInvestmentTransaction,
     InvestorMatch,
+    InvestorPipelineDeal,
     InvestorProfile,
     InvestorPreference,
+    InvestorValuation,
+    InvestorWatchlistItem,
     Notification,
     PitchDeck,
     PredictionJob,
@@ -16,7 +23,8 @@ from app.models.entities import (
 )
 
 __all__ = [
-    "Consent", "FundingEvent", "FounderProfile", "InvestorCompanyData", "InvestorMatch",
+    "Consent", "FundingEvent", "FounderProfile", "InvestorCompanyData", "InvestorActivity", "InvestorAssistantInteraction", "InvestorDiligenceNote",
+    "InvestorInvestmentTransaction", "InvestorMatch", "InvestorPipelineDeal",
     "InvestorPreference", "InvestorProfile", "Notification", "PitchDeck", "PredictionJob",
-    "Startup", "StartupIdeaDocument", "SupportTicket", "User",
+    "InvestorValuation", "InvestorWatchlistItem", "Startup", "StartupIdeaDocument", "SupportTicket", "User",
 ]

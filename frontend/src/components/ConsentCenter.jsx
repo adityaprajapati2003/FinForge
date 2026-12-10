@@ -13,6 +13,7 @@ export default function ConsentCenter({ onConsentChange }) {
   const [loaded, setLoaded] = useState(false);
   const [updating, setUpdating] = useState("");
   const [loadError, setLoadError] = useState("");
+  const [unrecordedPermissions, setUnrecordedPermissions] = useState(false);
   const role = sessionStorage.getItem("finforge.session.role");
   const purposeLabels = role === "investor" ? INVESTOR_CONSENTS : FOUNDER_CONSENTS;
   const rolePurposes = purposeLabels.map(([purpose]) => purpose);
@@ -23,6 +24,7 @@ export default function ConsentCenter({ onConsentChange }) {
       const items = await request("/consents");
       const current = consentStatesFromRecords(items, rolePurposes);
       setConsentStates(current);
+      setUnrecordedPermissions(role === "investor" && rolePurposes.some((purpose) => !items.some((item) => item.purpose === purpose)));
       onConsentChange?.(current);
       setLoaded(true);
     } catch (error) {
@@ -57,6 +59,7 @@ export default function ConsentCenter({ onConsentChange }) {
         These are your saved permissions. Anything you have not allowed is off. You can turn
         permissions off at any time to stop future use for that purpose.
       </p>
+      {loaded && unrecordedPermissions && <p className="inline-notice" role="status">Some investor permissions have no saved choice yet. They remain off until you choose Allow.</p>}
       <div className="consent-list">
         {purposeLabels.map(([purpose, label]) => (
           <div className="consent-row" key={purpose}>

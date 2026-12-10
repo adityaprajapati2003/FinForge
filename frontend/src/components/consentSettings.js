@@ -10,8 +10,10 @@ export const FOUNDER_CONSENTS = [
 
 export const INVESTOR_CONSENTS = [
   ["investor_matching", "Rank startups based on my investment preferences"],
-  ["investor_discovery", "Share my investor profile and thesis with founders for discovery"],
+  ["investor_discovery", "Browse public startup profiles from founders who consented to discovery"],
+  ["investor_profile_sharing", "Share my display name, organization, and preferences with compatible founders (contact details stay private)"],
   ["company_data_storage", "Store my uploaded company documents and analysis data"],
+  ["product_updates", "Send me product updates and platform news"],
 ];
 
 export function consentStatesFromRecords(items, purposes) {

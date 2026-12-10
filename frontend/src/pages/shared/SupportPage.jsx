@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { jsonRequest, request } from "../../api/client.js";
 import ErrorBanner from "../../components/ErrorBanner.jsx";
 import { LoadingInline } from "../../components/LoadingState.jsx";
 import DashboardLayout from "../../layouts/DashboardLayout.jsx";
 
 export default function SupportPage() {
+  const isFounderWorkspace = useLocation().pathname.startsWith("/founder/");
   const [tickets, setTickets] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -44,10 +46,12 @@ export default function SupportPage() {
 
   return (
     <DashboardLayout
-      eyebrow="SUPPORT"
-      title="Help & issue reporting"
-      intro="Review platform guidance or submit an unresolved issue for your workspace."
+      className={isFounderWorkspace ? "ff-founder-support" : ""}
+      eyebrow={isFounderWorkspace ? "SUPPORT" : "SUPPORT"}
+      title={isFounderWorkspace ? "Support" : "Help & issue reporting"}
+      intro={isFounderWorkspace ? "Get help, resolve issues, and find answers to your questions." : "Review platform guidance or submit an unresolved issue for your workspace."}
     >
+      {isFounderWorkspace && <nav className="ff-support-actions" aria-label="Support resources"><a href="#create-ticket"><span>＋</span><strong>Create a Ticket</strong><small>Send a request through the existing support API</small></a><button disabled title="No help center content is configured"><span>▤</span><strong>Help Center</strong><small>Unavailable</small></button><button disabled title="No video tutorial service is configured"><span>▷</span><strong>Video Tutorials</strong><small>Unavailable</small></button><button disabled title="No FAQ content service is configured"><span>?</span><strong>FAQs</strong><small>Unavailable</small></button></nav>}
       <div className="two-column" style={{ marginBottom: 18 }}>
         <section className="panel" style={{ marginBottom: 0 }}>
           <h2>Why raise outlook shows unavailable</h2>
@@ -65,7 +69,7 @@ export default function SupportPage() {
         </section>
       </div>
 
-      <section className="panel">
+      <section className="panel" id={isFounderWorkspace ? "create-ticket" : undefined}>
         <p className="eyebrow">REPORT AN UNRESOLVED ISSUE</p>
         <h2>Submit a support ticket</h2>
         {error && <ErrorBanner message={error} />}
@@ -117,6 +121,7 @@ export default function SupportPage() {
           <div className="empty-state">No support reports submitted yet.</div>
         )}
       </section>
+      {isFounderWorkspace && <aside className="ff-support-contact"><strong>Contact and live chat</strong><p>The backend does not provide verified support contact details or a live chat workflow. Create a ticket above to reach the configured support process.</p></aside>}
     </DashboardLayout>
   );
 }

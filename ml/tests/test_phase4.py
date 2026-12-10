@@ -25,7 +25,27 @@ def test_compatibility_ranking_filters_and_explains_without_probability_claim():
     assert result[0]["output_type"] == "investor_compatibility_ranking"
     assert result[0]["is_probability"] is False
     assert "not the chance" in result[0]["disclaimer"]
-    assert "Thesis aligned" in result[0]["reasons"]
+    assert "Public startup summary shares investor thesis terms." in result[0]["reasons"]
+
+
+def test_matching_normalizes_case_whitespace_and_stage_aliases_without_positive_missing_data():
+    investor = {
+        "stages": [" Series A "], "subsectors": ["FinTech"], "geographies": [" INDIA "],
+        "ticket_min": 10000000, "ticket_max": 50000000, "thesis_terms": ["Payments"],
+    }
+    startup = {
+        "startup_id": "canonical", "stage": "series_a", "subsector": "financial technology",
+        "geography": "India", "raise_amount": 30000000, "thesis": "PAYMENTS platform",
+    }
+    matched = rank_compatible_startups(investor, [startup])[0]
+    assert matched["compatibility_score"] == 100
+    assert "Startup stage matches investor preference." in matched["reasons"]
+    missing = rank_compatible_startups(
+        {"stages": [], "subsectors": [], "geographies": [], "ticket_min": None, "ticket_max": None, "thesis_terms": []},
+        [{**startup, "startup_id": "missing", "stage": None, "subsector": None, "geography": None, "thesis": ""}],
+    )[0]
+    assert missing["compatibility_score"] == 0
+    assert missing["reasons"] == []
 
 
 def test_ranking_metrics_are_correct_and_synthetic_labeled():
