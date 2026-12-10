@@ -1,494 +1,91 @@
-import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Area, AreaChart, Line, LineChart, ResponsiveContainer, Tooltip, XAxis } from "recharts";
 import { syntheticNotice } from "../../utils/constants.js";
 
+const iconPaths = {
+ founder: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></>,
+ investor: <><path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/></>,
+ evidence: <><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/><path d="m9 10 2 2 4-4"/></>,
+ chart: <><path d="M3 3v18h18"/><path d="m7 14 4-4 4 3 6-7"/></>,
+ document: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></>,
+ shield: <><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></>,
+ arrow: <><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></>,
+ chevron: <path d="m9 18 6-6-6-6"/>,
+ clock: <><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></>,
+ check: <path d="m5 12 4 4L19 6"/>,
+ lock: <><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></>,
+ layers: <><path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 17l9 5 9-5"/></>,
+ spark: <><path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3Z"/><path d="m19 14 1.2 2.8L23 18l-2.8 1.2L19 22l-1.2-2.8L15 18l2.8-1.2L19 14Z"/></>,
+};
+
+function Icon({ name, size = 22, className = "" }) {
+  return <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{iconPaths[name]}</svg>;
+}
+
+const factors = [
+  { icon: "founder", title: "Company profile", text: "The team, product, stage, and context a founder chooses to share." },
+  { icon: "chart", title: "Traction and financial evidence", text: "Source-reported figures with their periods and supporting evidence." },
+  { icon: "document", title: "Document readiness", text: "Which materials are present, missing, or still need verification." },
+  { icon: "layers", title: "Investor thesis fit", text: "Stage, sector, geography, and ticket preferences shown as compatibility." },
+];
+
+const founderSteps = ["Create a founder account", "Add company context and evidence", "Review readiness and missing items"];
+const investorSteps = ["Create an investor account", "Set your investment preferences", "Review startups shared for discovery"];
+
 export default function Home() {
-  const [activeSignal, setActiveSignal] = useState(0);
-  const [testimonialIdx, setTestimonialIdx] = useState(0);
-  const [briefingEmail, setBriefingEmail] = useState("");
-  const [briefingSaved, setBriefingSaved] = useState(false);
-
-  const heroWave = [
-    { step: "M1", value: 42 },
-    { step: "M2", value: 34 },
-    { step: "M3", value: 52 },
-    { step: "M4", value: 28 },
-    { step: "M5", value: 62 },
-    { step: "M6", value: 48 },
-    { step: "M7", value: 58 },
-    { step: "M8", value: 24 },
-    { step: "M9", value: 33 },
-    { step: "M10", value: 23 },
-    { step: "M11", value: 74 },
-    { step: "M12", value: 54 },
-    { step: "M13", value: 66 },
-    { step: "M14", value: 40 },
-  ];
-
-  const dualSeries = [
-    { step: "1", readiness: 78, thesisFit: 36 },
-    { step: "2", readiness: 55, thesisFit: 58 },
-    { step: "3", readiness: 56, thesisFit: 42 },
-    { step: "4", readiness: 34, thesisFit: 74 },
-    { step: "5", readiness: 34, thesisFit: 64 },
-    { step: "6", readiness: 68, thesisFit: 46 },
-  ];
-
-  const stackedSignals = [
-    {
-      num: "01",
-      title: "12-Month Fundraising Outlook",
-      p1: "Gives founders a clear, realistic view of how their startup stacks up for raising an equity round over the next 12 months—along with the key factors behind that outlook.",
-      p2: "It’s a helpful planning guide, not a guarantee of funding or a promise that your business will break even tomorrow.",
-      cta: "Start Founder Profile",
-      to: "/register",
-      metric: "12-Month Equity Round Outlook",
-      bars: ["84%", "68%", "90%"],
-    },
-    {
-      num: "02",
-      title: "Diligence & Readiness Checklist",
-      p1: "Shows what investors typically look for before writing a check—such as incorporation papers, cap table clarity, financial numbers, customer traction, and pitch deck completeness.",
-      p2: "Helps you spot missing or unverified documents early so you don’t walk into investor meetings unprepared.",
-      cta: "Check Your Readiness",
-      to: "/register",
-      metric: "Pitch Deck · Financials · Cap Table · Traction",
-      bars: ["76%", "88%", "62%"],
-    },
-    {
-      num: "03",
-      title: "Investor Thesis & Deal Fit",
-      p1: "Connects founders and investors around practical basics: funding stage (Pre-Seed, Seed, Series A), FinTech category (payments, lending, wealth, insurtech, regtech), location, and check size.",
-      p2: "A strong match means your goals line up on paper—not an automatic investment commitment.",
-      cta: "Set Investor Preferences",
-      to: "/register",
-      metric: "Stage · Subsector · Geography · Check Size",
-      bars: ["90%", "74%", "82%"],
-    },
-    {
-      num: "04",
-      title: "Pitch Deck & Document Sharing",
-      p1: "Upload your pitch deck (PDF, PPT, or PPTX) in one place and stay in full control of who gets to see what.",
-      p2: "You decide what stays private and what you want to share—and you can export or delete your data anytime.",
-      cta: "Upload Pitch Deck",
-      to: "/upload",
-      metric: "Private by Default · Easy Deck Sharing",
-      bars: ["82%", "70%", "92%"],
-    },
-    {
-      num: "05",
-      title: "Market Context & Fair Privacy",
-      p1: "Puts individual startup progress next to broader sector trends—like funding activity, market growth, interest rates, and regulations—without making up numbers.",
-      p2: "Built around India’s DPDP Act, 2023 so your personal data is used only for the purposes you approve.",
-      cta: "Explore Analytics",
-      to: "/analytics",
-      metric: "Clear Limits · Full Privacy Control",
-      bars: ["88%", "79%", "86%"],
-    },
-  ];
-
-  const clientPillars = [
-    {
-      icon: "↗",
-      title: "Built for Founders",
-      text: "Organize your traction, pitch deck, and key documents in one clean workspace—and see where your fundraising story is strong or still missing proof.",
-    },
-    {
-      icon: "⌕",
-      title: "Built for Investors",
-      text: "Spend less time sorting through cold pitches. Filter startups by stage, FinTech focus, check size, and geography with clear reasons behind every match.",
-    },
-    {
-      icon: "⌁",
-      title: "Honest & Transparent",
-      text: "No black-box hype or false promises. Every insight explains what it covers, where the numbers come from, and what it cannot predict.",
-    },
-  ];
-
-  const processCards = [
-    {
-      title: "1. Create Your Account",
-      text: "Sign up as a founder or investor and choose the exact permissions you’re comfortable sharing.",
-    },
-    {
-      title: "2. Share Your Story & Proof",
-      text: "Add your startup details, traction, or investment thesis—and upload your pitch deck when ready.",
-    },
-    {
-      title: "3. Spot Gaps & Fit Early",
-      text: "Review your readiness checklist, fundraising outlook, and thesis matches side by side without mixing them up.",
-    },
-    {
-      title: "4. Have Better Conversations",
-      text: "Walk into calls with clearer expectations on both sides—while keeping every final decision in your hands.",
-    },
-  ];
-
-  const testimonials = [
-    {
-      quote: "“As a founder, knowing which documents and metrics were missing before investor calls saved us weeks of back-and-forth.”",
-      name: "Rohan Kulkarni",
-      role: "Founder, FinLedger India",
-    },
-    {
-      quote: "“It’s refreshing to see stage, check size, and subsector fit laid out clearly instead of guessing whether a deck matches our fund.”",
-      name: "Meera Nair",
-      role: "Partner, Sahyadri Capital",
-    },
-    {
-      quote: "“Having our pitch deck, readiness gaps, and privacy settings in one place made fundraising feel much more structured.”",
-      name: "Siddharth Verma",
-      role: "Co-Founder, ClearPay Bharat",
-    },
-  ];
-
-  function submitBriefing(event) {
-    event.preventDefault();
-    if (!briefingEmail.trim()) return;
-    setBriefingSaved(true);
-    setBriefingEmail("");
-  }
-
   return (
     <main id="top" className="ff-landing">
-      {/* 1. HERO WITH FULL-BLEED WAVE CHART & FLOATING CALLOUTS */}
-      <section className="ff-hero">
-        <div className="wrap ff-hero-copy">
-          <p className="ff-sub-pill">Made for founders & investors · Clearer FinTech fundraising conversations</p>
-          <h1>
-            Make Your Next Raise a More
-            <br />
-            Informed Conversation
-          </h1>
-          <p className="ff-hero-lead">
-            FinForge helps FinTech founders get their fundraising story in order and helps
-            investors discover startups that fit their thesis—with clear, honest limits on what
-            every insight means.
-          </p>
-          <div className="ff-hero-actions">
-            <a className="button" href="#signals">See How It Works</a>
-            <Link className="button button-outline" to="/register">Get started</Link>
+      <section className="ff-home-hero" aria-labelledby="home-title">
+        <div className="ff-home-copy">
+          <p className="ff-home-eyebrow">Made for founders &amp; investors <span aria-hidden="true">·</span> Clearer FinTech fundraising conversations</p>
+          <h1 id="home-title">Make Your Next Raise a More<br className="ff-desktop-break" /> Informed Conversation</h1>
+          <p className="ff-home-lead">FinForge helps FinTech founders get their fundraising story in order and helps investors discover startups that fit their thesis—with clear, honest limits on what every insight means.</p>
+          <div className="ff-home-actions">
+            <a className="ff-home-button ff-home-button-primary" href="#how-it-helps">See How It Works</a>
+            <Link className="ff-home-button ff-home-button-secondary" to="/register">Get started</Link>
           </div>
-          <p className="ff-hero-note">
-            No funding guarantees. No hidden scores. Just clearer context ({syntheticNotice}).
-          </p>
+          <p className="ff-home-disclaimer">No funding guarantees. No hidden scores. Just clearer context ({syntheticNotice}).</p>
         </div>
 
-        <div className="ff-hero-chart-stage" aria-label="Sample fundraising readiness preview">
-          <div className="ff-float-box ff-float-left">
-            <span>Diligence Readiness</span>
-            <strong className="ff-pos">+72.0% Sample</strong>
-          </div>
-          <div className="ff-float-box ff-float-mid">
-            <strong>12-Mo Outlook</strong>
-          </div>
-          <div className="ff-float-box ff-float-right">
-            <span>Missing Items</span>
-            <strong className="ff-neg">-2 Docs Needed</strong>
-          </div>
-
-          <div className="ff-hero-wave">
-            <ResponsiveContainer width="100%" height={260}>
-              <AreaChart data={heroWave} margin={{ top: 28, right: 0, bottom: 0, left: 0 }}>
-                <defs>
-                  <linearGradient id="ffHeroGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#1ca664" stopOpacity={0.35} />
-                    <stop offset="100%" stopColor="#1ca664" stopOpacity={0.08} />
-                  </linearGradient>
-                </defs>
-                <Tooltip
-                  formatter={(val) => [`${val}% (${syntheticNotice})`, "Readiness"]}
-                  contentStyle={{ borderRadius: "10px", border: "1px solid #e1e8e3", fontSize: "12px" }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="value"
-                  stroke="#1ca664"
-                  strokeWidth={4}
-                  fill="url(#ffHeroGrad)"
-                  activeDot={{ r: 8, fill: "#fff", stroke: "#1ca664", strokeWidth: 4 }}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+        <div className="ff-wave-stage" role="img" aria-label={`Decorative illustration. All callouts are sample data: ${syntheticNotice}`}>
+          <div className="ff-wave-callout ff-wave-callout-left"><span>Diligence Readiness</span><strong>+72.0% Sample</strong></div>
+          <div className="ff-wave-callout ff-wave-callout-mid"><strong>12-Mo Outlook</strong><small>Illustration only</small></div>
+          <div className="ff-wave-callout ff-wave-callout-right"><span>Missing Items</span><strong>-2 Docs Needed</strong></div>
+          <svg className="ff-wave-svg" viewBox="0 0 1600 250" preserveAspectRatio="none" aria-hidden="true">
+            <defs><linearGradient id="ff-wave-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#159B68" stopOpacity=".18"/><stop offset="1" stopColor="#159B68" stopOpacity=".04"/></linearGradient></defs>
+            <path d="M0 155 C70 175 105 200 155 170 S245 110 285 135 S365 220 405 190 S470 85 520 105 S610 165 650 145 S735 85 775 125 S835 220 875 210 S955 165 1000 185 S1085 235 1120 205 S1185 55 1230 50 S1310 115 1350 95 S1435 55 1475 80 S1550 140 1600 170 L1600 250 L0 250 Z" fill="url(#ff-wave-fill)"/>
+            <path d="M0 155 C70 175 105 200 155 170 S245 110 285 135 S365 220 405 190 S470 85 520 105 S610 165 650 145 S735 85 775 125 S835 220 875 210 S955 165 1000 185 S1085 235 1120 205 S1185 55 1230 50 S1310 115 1350 95 S1435 55 1475 80 S1550 140 1600 170" fill="none" stroke="#159B68" strokeWidth="4" vectorEffect="non-scaling-stroke"/>
+          </svg>
         </div>
       </section>
 
-      {/* 2. EMERALD GRADIENT TRUST STRIP */}
-      <section className="ff-emerald-band">
-        <div className="wrap ff-emerald-center">
-          <h2>Clarity Over Guesswork</h2>
-          <p>
-            Fundraising readiness, deal fit, and funding outlook are three different things—we keep
-            them separate so neither side gets misled.
-          </p>
-          <div className="ff-band-marks">
-            <span>Payments & Lending</span>
-            <span>Pitch Readiness</span>
-            <span>Thesis Matching</span>
-            <span>Clear Explanations</span>
-            <span>Your Data, Your Choice</span>
-          </div>
+      <section id="how-it-helps" className="ff-home-section ff-home-value-section">
+        <div className="ff-home-section-heading"><p className="ff-home-kicker">How it helps</p><h2>One clearer conversation for both sides</h2><p>Bring useful context to fundraising and investment discussions while keeping the source and limits of each insight visible.</p></div>
+        <div className="ff-role-cards">
+          <article className="ff-role-card"><div className="ff-home-icon"><Icon name="founder" /></div><p className="ff-home-kicker">For founders</p><h3>Bring your story and evidence together</h3><p>Organize company details, supporting documents, and traction evidence. See what is present and what still needs attention.</p><Link to="/register" className="ff-home-text-link">Create a founder account <Icon name="arrow" size={18}/></Link></article>
+          <article className="ff-role-card"><div className="ff-home-icon"><Icon name="investor" /></div><p className="ff-home-kicker">For investors</p><h3>Find startups aligned with your thesis</h3><p>Use the preferences and company information shared for discovery to understand fit, with compatibility kept separate from investment outcomes.</p><Link to="/register" className="ff-home-text-link">Create an investor account <Icon name="arrow" size={18}/></Link></article>
         </div>
       </section>
 
-      {/* 3. STACKED ACCORDION SIGNALS */}
-      <section id="signals" className="ff-section wrap">
-        <div className="ff-center-head">
-          <span className="ff-bracket">[ One Platform, Distinct Signals ]</span>
-          <h2>
-            Understand the Picture. <span className="ff-soft-word">Keep Every</span>
-            <br />
-            <span className="ff-soft-word">Insight</span> Clear.
-          </h2>
-          <p>
-            Every section tells you what it shows, what evidence supports it, and where its limits are.
-          </p>
-        </div>
+      <section id="what-we-look-at" className="ff-home-section ff-home-factors-section">
+        <div className="ff-home-section-heading"><p className="ff-home-kicker">What we look at</p><h2>Context matters as much as the numbers</h2><p>FinForge keeps evidence readiness, funding estimates, and investor compatibility distinct. Each depends on available data and has limits.</p></div>
+        <div className="ff-factor-grid">{factors.map((factor) => <article className="ff-factor-card" key={factor.title}><div className="ff-home-icon"><Icon name={factor.icon}/></div><h3>{factor.title}</h3><p>{factor.text}</p></article>)}</div>
+        <div className="ff-honesty-note"><Icon name="shield" size={20}/><p><strong>Clear limits, by design.</strong> No funding guarantee, hidden score, or claim that incomplete evidence proves business performance.</p></div>
+      </section>
 
-        <div className="ff-stack-list">
-          {stackedSignals.map((item, idx) => {
-            const open = activeSignal === idx;
-            return (
-              <div
-                key={item.num}
-                className={`ff-stack-item ${open ? "is-open" : ""}`}
-                style={{ "--i": idx }}
-                onClick={() => setActiveSignal(idx)}
-              >
-                <div className="ff-stack-top">
-                  <h3>{item.title}</h3>
-                  <span className="ff-stack-index">{item.num}</span>
-                </div>
-
-                {open && (
-                  <div className="ff-stack-content">
-                    <div className="ff-stack-text">
-                      <p>{item.p1}</p>
-                      <p>{item.p2}</p>
-                      <Link className="button" to={item.to}>{item.cta}</Link>
-                    </div>
-                    <div className="ff-stack-card-ui">
-                      <div className="ff-ui-badge">FEATURE {item.num} · PLAIN & TRANSPARENT</div>
-                      <div className="ff-ui-title">{item.metric}</div>
-                      <div className="ff-ui-bars">
-                        {item.bars.map((w, bIdx) => (
-                          <span key={bIdx} style={{ width: w }} />
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })}
+      <section id="getting-started" className="ff-home-section ff-home-steps-section">
+        <div className="ff-home-section-heading"><p className="ff-home-kicker">Getting started</p><h2>A straightforward path to better prepared conversations</h2><p>Choose the role that fits you. Registration and access use the existing FinForge account flow.</p></div>
+        <div className="ff-steps-columns">
+          <div className="ff-steps-card"><h3><Icon name="founder"/> Founder path</h3>{founderSteps.map((step, i) => <div className="ff-step" key={step}><span>{i + 1}</span><p>{step}</p></div>)}<Link className="ff-home-button ff-home-button-primary" to="/register">Get started as a founder <Icon name="arrow" size={18}/></Link></div>
+          <div className="ff-steps-card"><h3><Icon name="investor"/> Investor path</h3>{investorSteps.map((step, i) => <div className="ff-step" key={step}><span>{i + 1}</span><p>{step}</p></div>)}<Link className="ff-home-button ff-home-button-primary" to="/register">Get started as an investor <Icon name="arrow" size={18}/></Link></div>
         </div>
       </section>
 
-      {/* 4. THREE-COLUMN WHAT WE LOOK AT (FOUNDER, INVESTOR, MARKET) */}
-      <section id="taxonomy" className="ff-section wrap">
-        <div className="ff-row-head">
-          <div>
-            <span className="ff-bracket">[ What Shapes a Raise ]</span>
-            <h2>
-              <span className="ff-soft-word">Three Sides of</span> Every
-              <br />
-              <span className="ff-soft-word">Fundraising</span> Story
-            </h2>
-          </div>
-          <p>
-            A good round isn’t just about a pitch deck—it depends on the team, the investor’s
-            mandate, and the timing in the market.
-          </p>
-        </div>
-
-        <div className="ff-three-cols">
-          <article className="ff-grey-card">
-            <div className="ff-dark-circle">01</div>
-            <h3>The Founding Team & Traction</h3>
-            <p>
-              Experience in the sector, how well co-founders work together, past wins or lessons,
-              customer and revenue traction, compliance standing, and how complete your pitch materials are.
-            </p>
-          </article>
-
-          <article className="ff-grey-card">
-            <div className="ff-dark-circle">02</div>
-            <h3>The Investor’s Thesis & Fit</h3>
-            <p>
-              Preferred stage and check size, FinTech subsectors they back, whether they lead rounds
-              or co-invest, how fast they move, and past portfolio patterns.
-            </p>
-          </article>
-
-          <article className="ff-grey-card">
-            <div className="ff-dark-circle">03</div>
-            <h3>The Broader Market Climate</h3>
-            <p>
-              Market size and growth, recent funding pace in the sector, valuation norms, regulatory
-              updates, interest rates, and how much dry powder funds have ready to deploy.
-            </p>
-          </article>
-        </div>
+      <section className="ff-home-preview" aria-labelledby="preview-title">
+        <div className="ff-preview-copy"><p className="ff-home-kicker">A clearer view</p><h2 id="preview-title">Know what an insight can—and cannot—tell you.</h2><p>Readiness describes evidence completeness. Compatibility describes preference alignment. A funding probability is only available when validated model artifacts and suitable evidence exist.</p><Link to="/login" className="ff-home-text-link">Log in to FinForge <Icon name="arrow" size={18}/></Link></div>
+        <div className="ff-preview-card"><div className="ff-preview-label"><Icon name="spark" size={18}/>Illustrative interface — {syntheticNotice}</div><div className="ff-preview-top"><span>Evidence overview</span><span className="ff-preview-sample">SAMPLE</span></div><div className="ff-preview-line"><span>Company details</span><b><i style={{width:"76%"}}/></b><small>Example</small></div><div className="ff-preview-line"><span>Financial evidence</span><b><i style={{width:"54%"}}/></b><small>Example</small></div><div className="ff-preview-line"><span>Documents</span><b><i style={{width:"68%"}}/></b><small>Example</small></div><p className="ff-preview-foot">Illustration only. Not a real company profile or performance result.</p></div>
       </section>
 
-      {/* 5. EMERALD SPLIT PROCESS SECTION */}
-      <section id="how-it-works" className="ff-emerald-band ff-process-band">
-        <div className="wrap ff-process-grid">
-          <div className="ff-process-copy">
-            <span className="ff-bracket ff-bracket-on-dark">[ Getting Started ]</span>
-            <h2>
-              Bring your evidence. Keep your decisions yours. Four simple steps to turn
-              scattered prep into a clearer fundraising conversation.
-            </h2>
-          </div>
-
-          <div className="ff-process-cards">
-            {processCards.map((card) => (
-              <article key={card.title} className="ff-light-tile">
-                <h3>{card.title}</h3>
-                <p>{card.text}</p>
-              </article>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* 6. DUAL-CURVE SHOWCASE ("CLEAR CONTEXT, CONFIDENT MOVE") */}
-      <section className="ff-section wrap ff-dual-section">
-        <div className="ff-dual-copy">
-          <span className="ff-bracket">[ Work With Us ]</span>
-          <h2>
-            Clear Context
-            <br />
-            Confident Move
-          </h2>
-          <p>
-            See how your readiness and thesis alignment move over time—so you know when you’re
-            ready to start outreach and which investors actually fit what you’re building.
-          </p>
-          <Link className="button" to="/register">Create your workspace</Link>
-        </div>
-
-        <div className="ff-dual-chart">
-          <div className="ff-float-box ff-d1">
-            <span>Readiness</span>
-            <strong className="ff-pos">+72.0% Sample</strong>
-          </div>
-          <div className="ff-float-box ff-d2">
-            <strong>Thesis Fit</strong>
-          </div>
-          <div className="ff-float-box ff-d3">
-            <span>Open Gaps</span>
-            <strong className="ff-neg">-2 Items</strong>
-          </div>
-
-          <ResponsiveContainer width="100%" height={270}>
-            <LineChart data={dualSeries} margin={{ top: 36, right: 16, bottom: 8, left: 16 }}>
-              <XAxis dataKey="step" hide />
-              <Tooltip
-                formatter={(val, name) => [
-                  `${val}% (${syntheticNotice})`,
-                  name === "readiness" ? "Readiness Trend" : "Thesis Fit Trend",
-                ]}
-              />
-              <Line
-                type="monotone"
-                dataKey="readiness"
-                stroke="#18382f"
-                strokeWidth={3}
-                dot={{ r: 5, fill: "#18382f" }}
-              />
-              <Line
-                type="monotone"
-                dataKey="thesisFit"
-                stroke="#677972"
-                strokeWidth={3}
-                dot={{ r: 5, fill: "#18382f" }}
-              />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-      </section>
-
-      {/* 7. FOUNDER & INVESTOR VOICES + BOTTOM CTA BANNER */}
-      <section className="ff-section wrap ff-bottom-zone">
-        <div className="ff-center-head">
-          <span className="ff-bracket">[ Why Founders & Investors Care ]</span>
-          <h2>
-            Built for Both Sides
-            <br />
-            <span className="ff-soft-word">of the Table</span>
-          </h2>
-          <p>
-            Practical tools designed around how founders actually raise and how investors actually screen.
-          </p>
-        </div>
-
-        <div className="ff-testimonials">
-          {testimonials.map((t, i) => (
-            <article
-              key={t.name}
-              className={`ff-quote-card ${i === testimonialIdx ? "is-active" : ""}`}
-              onClick={() => setTestimonialIdx(i)}
-            >
-              <p className="ff-quote-body">{t.quote}</p>
-              <div className="ff-quote-author">
-                <span className="ff-avatar">{t.name[0]}</span>
-                <div>
-                  <strong>{t.name}</strong>
-                  <small>{t.role}</small>
-                </div>
-              </div>
-            </article>
-          ))}
-        </div>
-
-        <div className="ff-arrows">
-          <button
-            type="button"
-            aria-label="Previous story"
-            onClick={() => setTestimonialIdx((i) => (i === 0 ? testimonials.length - 1 : i - 1))}
-          >
-            ‹
-          </button>
-          <button
-            type="button"
-            aria-label="Next story"
-            onClick={() => setTestimonialIdx((i) => (i === testimonials.length - 1 ? 0 : i + 1))}
-          >
-            ›
-          </button>
-        </div>
-
-        <div className="ff-cta-banner">
-          <h2>
-            Bring More Clarity to
-            <br />
-            Your Next Raise
-          </h2>
-          <p>
-            Open a founder or investor workspace to organize your story, check readiness, and connect around clear fit.
-          </p>
-          {briefingSaved ? (
-            <p className="ff-cta-confirm" role="status">
-              Got it—we’ve noted your email. <Link to="/register">Set up your account →</Link>
-            </p>
-          ) : (
-            <form className="ff-cta-pill" onSubmit={submitBriefing}>
-              <input
-                type="email"
-                required
-                placeholder="Enter your email here"
-                value={briefingEmail}
-                onChange={(e) => setBriefingEmail(e.target.value)}
-              />
-              <button type="submit" aria-label="Submit email">→</button>
-            </form>
-          )}
-        </div>
-      </section>
+      <section className="ff-home-last-cta"><div><p className="ff-home-kicker">Start with clarity</p><h2>Make your next fundraising conversation more informed.</h2><p>Choose founder or investor when you create your account.</p></div><div className="ff-home-actions"><Link className="ff-home-button ff-home-button-primary" to="/register">Create an account <Icon name="arrow" size={18}/></Link><Link className="ff-home-button ff-home-button-secondary" to="/login">Log in</Link></div></section>
     </main>
   );
 }

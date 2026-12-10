@@ -1,687 +1,170 @@
-import { useEffect, useState } from "react";
-import { Link, useOutletContext } from "react-router-dom";
-import { jsonRequest, request } from "../../api/client.js";
-import Action from "../../components/Action.jsx";
+import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { request } from "../../api/client.js";
 import ErrorBanner from "../../components/ErrorBanner.jsx";
-import FounderStartupConsentNotice from "../../components/FounderStartupConsentNotice.jsx";
-import { LoadingPage } from "../../components/LoadingState.jsx";
-import DashboardLayout from "../../layouts/DashboardLayout.jsx";
-import {
-  EMPTY_STARTUP_DRAFT,
-  getMissingStartupConsent,
-  startupDraftFromStartup,
-  updateStartupDraft as mergeStartupDraft,
-} from "./startupConsent.js";
+import FounderIcon from "../../components/FounderIcons.jsx";
+import { LoadingInline } from "../../components/LoadingState.jsx";
 
-const EVIDENCE_ITEMS = [
-  ["incorporation_document", "Incorporation papers"],
-  ["cap_table", "Cap table"],
-  ["financial_statements", "Financial statements"],
-  ["revenue_evidence", "Revenue evidence"],
-  ["customer_evidence", "Customer evidence"],
-  ["compliance_status", "Compliance & regulatory status"],
-  ["pitch_deck", "Pitch deck"],
+const readinessItems = [
+  ["team_execution", "Team & Execution", (e) => Boolean(e.incorporation_document || e.cap_table)],
+  ["traction_growth", "Traction & Growth", (e) => Boolean(e.revenue_evidence || e.customer_evidence)],
+  ["market_opportunity", "Market Opportunity", (e, s) => Boolean(s?.thesis || s?.subsector)],
+  ["financial_health", "Financial Health", (e) => Boolean(e.financial_statements)],
+  ["risk_compliance", "Risk & Compliance", (e) => Boolean(e.compliance_status)],
 ];
+const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-function computeLocalReadiness(evidence) {
-  const map = evidence || {};
-  const missing = EVIDENCE_ITEMS.filter(([key]) => !map[key]).map(([key]) => key);
-  const unverified = EVIDENCE_ITEMS.filter(
-    ([key]) => map[key] && map[key].verification_status !== "verified"
-  ).map(([key]) => key);
-  const presentCount = EVIDENCE_ITEMS.length - missing.length;
-  return {
-    completeness: presentCount / EVIDENCE_ITEMS.length,
-    present_count: presentCount,
-    required_count: EVIDENCE_ITEMS.length,
-    missing_evidence: missing,
-    unverified_evidence: unverified,
-  };
+function fiscalLabel(row) {
+  if (row.fiscal_year) return String(row.fiscal_year).toUpperCase().replace(/^FY(\d{2})$/, "FY$1");
+  const [year, month] = row.period.slice(0, 7).split("-").map(Number);
+  const endYear = month >= 4 ? year + 1 : year;
+  return `FY${String(endYear).slice(-2)}`;
+}
+
+function formatValue(value, unit = "as reported") {
+  if (!Number.isFinite(Number(value))) return "Data not available";
+  const number = Number(value);
+  return unit === "INR"
+    ? new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(number)
+    : new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 }).format(number);
+}
+
+function parseMonth(period) {
+  const [year, month] = period.slice(0, 7).split("-").map(Number);
+  return { year, month, label: months[month - 1] || period };
+}
+
+function DataUnavailable({ children, to }) {
+  return <div className="ff-data-unavailable"><span>{children}</span>{to && <Link to={to}>Add data <FounderIcon name="arrow" size={15}/></Link>}</div>;
+}
+
+function MetricCard({ icon, value, label, detail }) {
+  return <article className="ff-kpi-card"><span className="ff-kpi-icon"><FounderIcon name={icon} size={25}/></span><div><strong>{value}</strong><small>{label}</small>{detail && <em>{detail}</em>}</div></article>;
+}
+
+function ChartCard({ title, icon, children, className = "", description }) {
+  return <section className={`ff-founder-card ff-chart-card ${className}`}>
+    <div className="ff-card-heading"><h2><FounderIcon name={icon} size={24}/>{title}</h2><span className="ff-info-tip" tabIndex="0" title={description || "Values are based on the founder-provided account data currently available."} aria-label={description || "Metric information"}><FounderIcon name="info" size={16}/></span></div>
+    {children}
+  </section>;
 }
 
 export default function FounderDashboard() {
-  const { startupDraft, setStartupDraft, requiredConsent, setRequiredConsent, onboarding } = useOutletContext();
   const [profile, setProfile] = useState(null);
-  const [decks, setDecks] = useState([]);
   const [companyData, setCompanyData] = useState(null);
-  const [companyDataError, setCompanyDataError] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [job, setJob] = useState(null);
-  const formDraft = startupDraft ?? (
-    profile?.startup ? startupDraftFromStartup(profile.startup) : EMPTY_STARTUP_DRAFT
-  );
+  const [financialYear, setFinancialYear] = useState("");
+  const [range, setRange] = useState("all");
 
   useEffect(() => {
-    Promise.all([
-      request("/founders/me/profile"),
-      request("/pitch-decks"),
-      request("/founders/me/company-data").then((data) => ({ data })).catch((err) => ({ error: err.message })),
-    ])
-      .then(([founderProfile, pitchDecks, founderData]) => {
-        setProfile(founderProfile);
-        setDecks(pitchDecks || []);
-        setCompanyData(founderData.data || null);
-        setCompanyDataError(founderData.error || "");
+    let active = true;
+    Promise.allSettled([request("/founders/me/profile"), request("/founders/me/company-data")])
+      .then(([founderResult, companyResult]) => {
+        if (!active) return;
+        if (founderResult.status === "fulfilled") setProfile(founderResult.value);
+        if (companyResult.status === "fulfilled") setCompanyData(companyResult.value);
+        const errors = [founderResult, companyResult].filter((result) => result.status === "rejected").map((result) => result.reason.message);
+        if (errors.length) setError(`Some workspace data is unavailable: ${errors.join(" · ")}`);
       })
-      .catch((err) => setError(err.message))
-      .finally(() => setLoading(false));
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, []);
 
-  async function createStartup(event) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const evidence = Object.fromEntries(EVIDENCE_ITEMS.map(([key]) => [key, null]));
-    setRequiredConsent(null);
-    setError("");
-    setNotice("");
-    try {
-      const startup = await request(
-        "/startups",
-        jsonRequest("POST", {
-          name: form.get("name"),
-          stage: form.get("stage"),
-          subsector: form.get("subsector"),
-          geography: form.get("geography"),
-          raise_amount: Number(form.get("raise_amount")) || null,
-          thesis: form.get("thesis"),
-          profile_visibility: form.get("public") ? "public" : "private",
-          evidence,
-        })
-      );
-      setProfile((current) => ({ ...current, startup }));
-      setStartupDraft(null);
-      setNotice("Startup profile saved.");
-    } catch (err) {
-      const missingConsent = getMissingStartupConsent(err);
-      if (missingConsent) setRequiredConsent(missingConsent);
-      else setError(err.message);
-    }
-  }
+  const rows = companyData?.sales?.rows || [];
+  const years = useMemo(() => [...new Set(rows.map(fiscalLabel))].sort(), [rows]);
+  const selectedYear = years.includes(financialYear) ? financialYear : (years.at(-1) || "");
+  const selectedRows = useMemo(() => {
+    let values = rows.filter((row) => !selectedYear || fiscalLabel(row) === selectedYear);
+    if (range === "12m" && values.length) values = values.slice(-12);
+    return values.slice().sort((a, b) => a.period.localeCompare(b.period));
+  }, [rows, selectedYear, range]);
+  const revenueTotal = selectedRows.reduce((sum, row) => sum + Number(row.revenue || 0), 0);
+  const revenueUnit = selectedRows[0]?.revenue_unit || "as reported";
+  const reportedTotal = (field) => selectedRows.length && selectedRows.every((row) => Number.isFinite(Number(row[field])))
+    ? selectedRows.reduce((sum, row) => sum + Number(row[field]), 0)
+    : null;
+  const grossRevenue = reportedTotal("gross_revenue");
+  const netSales = reportedTotal("net_sales");
+  const evidence = profile?.startup?.evidence || {};
+  const completedReadiness = readinessItems.filter(([, , complete]) => complete(evidence, profile?.startup)).length;
+  const completion = profile?.startup ? Math.round((completedReadiness / readinessItems.length) * 100) : null;
+  const salesChart = selectedRows.map((row) => ({ ...parseMonth(row.period), revenue: Number(row.revenue), period: row.period }));
+  const retentionRows = selectedRows.filter((row) => Number.isFinite(Number(row.retention_rate))).map((row) => ({ ...parseMonth(row.period), retention: Number(row.retention_rate), period: row.period }));
+  const transactionRows = selectedRows.map((row) => row.transactions).filter((value) => Number.isFinite(Number(value)));
+  const customerRows = selectedRows.map((row) => row.active_customers_end).filter((value) => Number.isFinite(Number(value)));
+  const retention = retentionRows.at(-1)?.retention;
+  const averageTransactions = transactionRows.length ? transactionRows.reduce((sum, value) => sum + Number(value), 0) / transactionRows.length : null;
+  const customerCount = customerRows.at(-1);
+  const startup = profile?.startup;
 
-  function updateStartupDraft(event) {
-    const { name, type, value, checked } = event.target;
-    if (!name) return;
-    const target = { name, type, value, checked };
-    setStartupDraft((current) => mergeStartupDraft(current, profile?.startup, target));
-  }
+  if (loading) return <main className="ff-founder-dashboard"><LoadingInline /></main>;
+  return <main className="ff-founder-dashboard">
+    <header className="ff-dashboard-heading">
+      <p className="ff-page-eyebrow">FOUNDER WORKSPACE</p>
+      <h1>Your business, with clearer context.</h1>
+      <p>Track growth, financial performance, and fundraising readiness in one place.</p>
+    </header>
+    {error && <ErrorBanner message={error}/>}
 
-  async function requestScore() {
-    setError("");
-    try {
-      const accepted = await request("/scores/predict", { method: "POST" });
-      setJob(accepted);
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
-  async function refreshJob() {
-    if (!job?.job_id) return;
-    try {
-      const currentJob = await request(`/scores/jobs/${job.job_id}`);
-      setJob((current) => ({ ...current, ...currentJob }));
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
-  async function saveFounderProfile(event) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    setError("");
-    setNotice("");
-    try {
-      await request(
-        "/founders/me/profile",
-        jsonRequest("PUT", {
-          display_name: form.get("display_name"),
-          contact_data: { ...profile.contact_data, phone: form.get("phone") || "" },
-        })
-      );
-      setProfile((current) => ({
-        ...current,
-        display_name: form.get("display_name"),
-        contact_data: { ...current.contact_data, phone: form.get("phone") || "" },
-      }));
-      setNotice("Founder profile saved.");
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
-  async function saveStartupProfile(event) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    setRequiredConsent(null);
-    setError("");
-    setNotice("");
-    try {
-      const startup = await request(
-        "/startups/me",
-        jsonRequest("PUT", {
-          name: form.get("name"),
-          stage: form.get("stage"),
-          subsector: form.get("subsector"),
-          geography: form.get("geography"),
-          raise_amount: Number(form.get("raise_amount")) || null,
-          thesis: form.get("thesis"),
-          profile_visibility: form.get("public") ? "public" : "private",
-          evidence: profile.startup.evidence || {},
-        })
-      );
-      setProfile((current) => ({ ...current, startup }));
-      setStartupDraft(null);
-      setNotice("Startup profile updated.");
-    } catch (err) {
-      const missingConsent = getMissingStartupConsent(err);
-      if (missingConsent) setRequiredConsent(missingConsent);
-      else setError(err.message);
-    }
-  }
-
-  async function saveEvidenceItem(key, itemValue) {
-    const startup = profile?.startup;
-    if (!startup) return;
-    setError("");
-    setNotice("");
-    const nextEvidence = {
-      ...(startup.evidence || {}),
-      [key]: itemValue,
-    };
-    try {
-      await request(
-        "/startups/me",
-        jsonRequest("PUT", {
-          name: startup.name,
-          stage: startup.stage,
-          subsector: startup.subsector,
-          geography: startup.geography,
-          raise_amount: startup.raise_amount,
-          thesis: startup.thesis,
-          profile_visibility: startup.profile_visibility,
-          evidence: nextEvidence,
-        })
-      );
-      setProfile((current) => ({
-        ...current,
-        startup: { ...current.startup, evidence: nextEvidence },
-      }));
-      setNotice(`${key.replaceAll("_", " ")} evidence updated.`);
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
-  if (loading) return <LoadingPage />;
-
-  return (
-    <DashboardLayout
-      eyebrow="FOUNDER WORKSPACE"
-      title="Your raise, with clearer context."
-      intro="Private unless you choose to make it discoverable. Keep your document readiness separate from your funding outlook."
-    >
-      {error && <ErrorBanner message={error} />}
-      {requiredConsent && <FounderStartupConsentNotice purpose={requiredConsent} />}
-      {notice && (
-        <p className="inline-notice" role="status">
-          {notice}
-        </p>
-      )}
-
-      {!profile?.startup ? (
-        <section className="panel">
-          <div className="panel-heading">
-            <div>
-              <p className="eyebrow">GET STARTED</p>
-              <h2>Add your startup details</h2>
-            </div>
-          </div>
-          <p className="muted">
-            Enable profile storage in <Link to="/founder/settings">Settings</Link> before saving.
-            Making your startup visible to investors is optional.
-          </p>
-          <form className="form-grid" onSubmit={createStartup} onChange={updateStartupDraft}>
-            <label>
-              Startup name
-              <input name="name" value={formDraft.name} required maxLength="160" />
-            </label>
-            <label>
-              Funding stage
-              <select name="stage" value={formDraft.stage}>
-                <option value="pre_seed">Pre-Seed</option>
-                <option value="seed">Seed</option>
-                <option value="series_a">Bootstrapped</option>
-              </select>
-            </label>
-            <label>
-              FinTech category
-              <input name="subsector" value={formDraft.subsector} required placeholder="e.g. payments, lending, wealth" />
-            </label>
-            <label>
-              Location
-              <input name="geography" value={formDraft.geography} required />
-            </label>
-            <label>
-              Target raise (INR crore)
-              <input name="raise_amount" type="number" min="0" step="0.1" value={formDraft.raise_amount} />
-            </label>
-            <label>
-              What you’re building
-              <textarea
-                name="thesis"
-                rows="3"
-                maxLength="4000"
-                placeholder="Summarize your product, customers, and raise in plain words"
-                value={formDraft.thesis}
-              />
-            </label>
-            <label className="check-row full-row">
-              <input name="public" type="checkbox" checked={formDraft.public} /> Let investors discover my basic startup profile
-              (requires discovery permission).
-            </label>
-            <button className="button full-row">Save startup profile</button>
-          </form>
-        </section>
-      ) : (
-        <FounderWorkspace
-          profile={profile}
-          decks={decks}
-          startupIdea={onboarding.startupIdea}
-          companyData={companyData}
-          companyDataError={companyDataError}
-          job={job}
-          onPredict={requestScore}
-          onRefresh={refreshJob}
-          onSaveProfile={saveFounderProfile}
-          onSaveStartup={saveStartupProfile}
-          startupDraft={formDraft}
-          hasPendingStartupDraft={Boolean(startupDraft)}
-          onStartupDraftChange={updateStartupDraft}
-          onSaveEvidence={saveEvidenceItem}
-        />
-      )}
-
-      <div className="two-column">
-        <section className="panel">
-          <p className="eyebrow">EVIDENCE QUALITY</p>
-          <h2>Back up your numbers</h2>
-          <p>
-            Include where your numbers come from, the period they cover, and whether they’re
-            verified. Unclear or future-dated claims won’t count as verified proof.
-          </p>
-          <div className="button-row">
-            <Link to="/founder/documents" className="text-link">Manage company documents →</Link>
-            <Link to="/founder/support" className="text-link">Need help? Support →</Link>
-          </div>
-        </section>
+    <section className="ff-company-context" aria-label="Company context and reporting period">
+      <div className="ff-company-context-name">
+        <i/><div><strong>{startup?.name || "Add your company profile"}</strong><small>{startup ? `${startup.subsector} · ${startup.stage.replaceAll("_", " ")} · ${startup.geography}` : "Company data is private until you choose to share it."}</small></div>
+        {startup && <span className="ff-sector-tag">{startup.subsector}</span>}
       </div>
-    </DashboardLayout>
-  );
-}
-
-function FounderWorkspace({
-  profile,
-  decks,
-  startupIdea,
-  companyData,
-  companyDataError,
-  job,
-  onPredict,
-  onRefresh,
-  onSaveProfile,
-  onSaveStartup,
-  startupDraft,
-  hasPendingStartupDraft,
-  onStartupDraftChange,
-  onSaveEvidence,
-}) {
-  const startup = profile.startup;
-  const result = job?.result || job?.founder_readiness;
-  const readiness = result?.founder_readiness || result || computeLocalReadiness(startup.evidence);
-  const funding = job?.result?.funding_probability;
-  const [selectedEvidence, setSelectedEvidence] = useState(EVIDENCE_ITEMS[0][0]);
-  const currentEntry = startup.evidence?.[selectedEvidence] || {};
-
-  function submitEvidence(event) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const source = String(form.get("source") || "").trim();
-    const period = String(form.get("period") || "").trim();
-    const verificationStatus = String(form.get("verification_status") || "self_attested");
-    if (!source) {
-      onSaveEvidence(selectedEvidence, null);
-      return;
-    }
-    onSaveEvidence(selectedEvidence, {
-      source,
-      period,
-      verification_status: verificationStatus,
-      updated_at: new Date().toISOString().slice(0, 10),
-    });
-  }
-
-  return (
-    <>
-      <div className="welcome-strip">
-        <div>
-          <span className="status-dot" />
-          <div>
-            <strong>{startup.name}</strong>
-            <small>
-              {startup.stage.replaceAll("_", " ")} · {startup.subsector} · {startup.geography}
-            </small>
-          </div>
-        </div>
-        <span className="pill">{startup.profile_visibility} profile</span>
+      <div className="ff-period-controls" aria-label="Select fiscal year">
+        {years.slice(-3).map((year) => <button className={selectedYear === year ? "is-selected" : ""} key={year} onClick={() => setFinancialYear(year)}>{year}</button>)}
+        {!years.length && <span className="ff-period-empty">Period filters appear after sales data is uploaded.</span>}
+        <span className="ff-period-divider"/>
+        <label className="ff-range-select"><FounderIcon name="calendar" size={18}/><select value={range} onChange={(event) => setRange(event.target.value)} disabled={!rows.length} aria-label="Sales date range"><option value="all">All uploaded periods</option><option value="12m">Latest 12 periods</option></select><FounderIcon name="chevron" size={15}/></label>
       </div>
+      {!startup && <Link className="ff-context-action" to="/founder/profile">Add company <FounderIcon name="arrow" size={15}/></Link>}
+    </section>
 
-      <section className="panel">
-        <div className="panel-heading">
-          <div>
-            <p className="eyebrow">EVIDENCE ORGANIZER</p>
-            <h2>Track &amp; verify startup evidence</h2>
-          </div>
-          <span className="pill pill-green">
-            {Math.round((readiness.completeness || 0) * 100)}% complete
-          </span>
-        </div>
-        <p className="muted">
-          Record the source, time period, and verification standing for each diligence item.
-          Readiness tracks evidence completeness only and does not predict fundraising outcomes.
-        </p>
+    <section className="ff-dashboard-grid ff-dashboard-grid-top">
+      <ChartCard title="Monthly Sales" icon="chart" className="ff-sales-card" description="Founder-uploaded sales CSV. Values and units are shown as reported; periods follow the uploaded data.">
+        {selectedRows.length ? <>
+          <div className="ff-sales-summary"><div><small>Start</small><strong>{formatValue(selectedRows[0].revenue, revenueUnit)}</strong></div><div><small>Monthly Avg</small><strong>{formatValue(revenueTotal / selectedRows.length, revenueUnit)}</strong></div><div><small>Peak</small><strong>{formatValue(Math.max(...selectedRows.map((row) => Number(row.revenue))), revenueUnit)}</strong></div></div>
+          <div className="ff-chart-plot ff-sales-plot"><ResponsiveContainer width="100%" height="100%"><BarChart data={salesChart} margin={{ top: 6, right: 4, left: -23, bottom: 0 }}><CartesianGrid vertical={false} stroke="#e8efeb" strokeDasharray="3 4"/><XAxis dataKey="label" tick={{ fill: "#46534d", fontSize: 11 }} axisLine={false} tickLine={false}/><YAxis tick={{ fill: "#46534d", fontSize: 10 }} axisLine={false} tickLine={false} tickFormatter={(value) => revenueUnit === "INR" ? new Intl.NumberFormat("en-IN",{notation:"compact",maximumFractionDigits:1}).format(value) : value}/><Tooltip labelFormatter={(_, payload) => payload?.[0]?.payload?.period || ""} formatter={(value) => [formatValue(value,revenueUnit), "Reported sales"]}/><Bar dataKey="revenue" fill="#18b85b" radius={[4,4,0,0]}/></BarChart></ResponsiveContainer></div>
+        </> : <DataUnavailable to="/founder/documents">No sales data for the selected period. Upload a validated sales CSV to populate this chart.</DataUnavailable>}
+      </ChartCard>
 
-        <div className="investor-metric-grid">
-          <article className="investor-metric-card">
-            <span className="eyebrow">CHECKLIST ITEMS PRESENT</span>
-            <strong>
-              {readiness.present_count ?? EVIDENCE_ITEMS.length - (readiness.missing_evidence?.length || 0)} / {EVIDENCE_ITEMS.length}
-            </strong>
-            <small>Based on saved evidence records</small>
-          </article>
-          <article className="investor-metric-card">
-            <span className="eyebrow">PITCH DECKS STORED</span>
-            <strong>{decks.length}</strong>
-            <small>{decks.length ? decks.map((d) => d.filename).join(", ") : "No deck uploaded yet"}</small>
-          </article>
-          <article className="investor-metric-card">
-            <span className="eyebrow">STARTUP IDEA PDF</span>
-            <strong>{startupIdea?.available ? "Available" : "Missing"}</strong>
-            <small>{startupIdea?.filename || "Required onboarding document"}</small>
-          </article>
-          <article className="investor-metric-card">
-            <span className="eyebrow">DISCOVERY VISIBILITY</span>
-            <strong>{startup.profile_visibility === "public" ? "Public" : "Private"}</strong>
-            <small>Requires profile discovery consent</small>
-          </article>
-        </div>
-
-        <form className="form-grid" onSubmit={submitEvidence} key={selectedEvidence}>
-          <label>
-            Evidence item
-            <select
-              value={selectedEvidence}
-              onChange={(event) => setSelectedEvidence(event.target.value)}
-            >
-              {EVIDENCE_ITEMS.map(([key, label]) => (
-                <option value={key} key={key}>
-                  {label} {startup.evidence?.[key] ? "✓" : "(missing)"}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Verification status
-            <select
-              name="verification_status"
-              defaultValue={currentEntry.verification_status || "self_attested"}
-            >
-              <option value="self_attested">Self-attested</option>
-              <option value="third_party_reviewed">Third-party reviewed</option>
-              <option value="verified">Verified primary record</option>
-            </select>
-          </label>
-          <label>
-            Source / document reference
-            <input
-              name="source"
-              defaultValue={currentEntry.source || ""}
-              placeholder="e.g. MCA Certificate, Audited FY25 P&L, Pitch Deck v3"
-            />
-          </label>
-          <label>
-            Coverage period
-            <input
-              name="period"
-              defaultValue={currentEntry.period || ""}
-              placeholder="e.g. FY25 or 2025-04 to 2026-03"
-            />
-          </label>
-          <div className="button-row full-row">
-            <button className="button button-small">Save evidence record</button>
-            {startup.evidence?.[selectedEvidence] && (
-              <button
-                type="button"
-                className="button button-danger button-small"
-                onClick={() => onSaveEvidence(selectedEvidence, null)}
-              >
-                Clear item
-              </button>
-            )}
-          </div>
-        </form>
+      <section className="ff-founder-card ff-revenue-card">
+        <div className="ff-card-heading"><h2><FounderIcon name="trend" size={24}/>Total Revenue</h2><span className="ff-info-tip" title="This total sums sales reported in your selected uploaded periods; it is not audited financial data."><FounderIcon name="info" size={16}/></span></div>
+        <p className="ff-card-subtitle">Selected period · {selectedYear || "No reporting period"}</p>
+        {selectedRows.length ? <><strong className="ff-revenue-value">{formatValue(revenueTotal,revenueUnit)}</strong><p className="ff-provenance">Reported sales total · {selectedRows.length} uploaded {selectedRows.length === 1 ? "period" : "periods"}</p></> : <DataUnavailable to="/founder/documents">Revenue metrics unavailable</DataUnavailable>}
+        <div className="ff-breakdown-list"><div><span>Gross Revenue</span><strong>{grossRevenue === null ? "Not provided" : formatValue(grossRevenue,revenueUnit)}</strong></div><div><span>Net Sales</span><strong>{netSales === null ? "Not provided" : formatValue(netSales,revenueUnit)}</strong></div><div><span>Profit After Tax</span><strong>Not provided</strong></div></div>
       </section>
 
-      <section className="panel">
-        <div className="panel-heading">
-          <div><p className="eyebrow">OPTIONAL EVIDENCE</p><h2>Company data widgets</h2></div>
-          <Link className="text-link" to="/founder/documents">Manage uploads →</Link>
+      <section className="ff-founder-card ff-readiness-card">
+        <div className="ff-card-heading"><h2><FounderIcon name="check" size={24}/>Fundability Matrix</h2><span className="ff-info-tip" title="This matrix shows evidence completeness only. It is not funding probability."><FounderIcon name="info" size={16}/></span></div>
+        <div className="ff-readiness-layout">
+          <div className="ff-readiness-gauge" style={{ "--readiness": `${completion ?? 0}%` }}><span>{completion === null ? "—" : `${completion}%`}</span><small>Evidence readiness</small></div>
+          <ul>{readinessItems.map(([key,label,complete]) => { const done = complete(evidence, startup); return <li key={key}><span className={done ? "is-present" : ""}><FounderIcon name={done ? "check" : "info"} size={14}/></span>{label}</li>; })}</ul>
         </div>
-        {companyDataError && <p className="investor-locked-card">Company data status is unavailable: {companyDataError}</p>}
-        <div className="investor-metric-grid">
-          <article className={`investor-metric-card${companyData?.sales ? "" : " is-disabled"}`} aria-disabled={!companyData?.sales}>
-            <span className="eyebrow">SALES</span>
-            <strong>{companyData?.sales ? `${companyData.sales.record_count} periods` : "Unavailable"}</strong>
-            <small>{companyData?.sales ? `${companyData.sales.filename} · ${companyData.sales.rows.at(-1)?.period || "period unavailable"}` : "Upload a validated sales CSV to enable this widget."}</small>
-          </article>
-          <article className={`investor-metric-card${companyData?.testimonials ? "" : " is-disabled"}`} aria-disabled={!companyData?.testimonials}>
-            <span className="eyebrow">CUSTOMER TESTIMONIALS</span>
-            <strong>{companyData?.testimonials ? `${companyData.testimonials.record_count} statements` : "Unavailable"}</strong>
-            <small>{companyData?.testimonials ? companyData.testimonials.filename : "Upload customer feedback to enable this widget."}</small>
-          </article>
-        </div>
+        <p className="ff-provenance">Calculated from saved evidence records · not an ML score</p>
       </section>
+    </section>
 
-      <details className="panel edit-details" open={hasPendingStartupDraft}>
-        <summary>Edit founder and startup details</summary>
-        <div className="two-column edit-grid">
-          <form className="form-stack" onSubmit={onSaveProfile}>
-            <h3>Founder details</h3>
-            <label>
-              Your name
-              <input name="display_name" defaultValue={profile.display_name || ""} required />
-            </label>
-            <label>
-              Phone number
-              <input name="phone" type="tel" defaultValue={profile.contact_data?.phone || ""} />
-            </label>
-            <button className="button button-small">Save founder details</button>
-          </form>
-          <form className="form-stack" onSubmit={onSaveStartup} onChange={onStartupDraftChange}>
-            <h3>Startup details</h3>
-            <label>
-              Startup name
-              <input name="name" value={startupDraft.name} required />
-            </label>
-            <label>
-              Stage
-              <select name="stage" value={startupDraft.stage}>
-                <option value="pre_seed">Pre-Seed</option>
-                <option value="seed">Seed</option>
-                <option value="series_a">Series A</option>
-              </select>
-            </label>
-            <label>
-              FinTech category
-              <input name="subsector" value={startupDraft.subsector} required />
-            </label>
-            <label>
-              Location
-              <input name="geography" value={startupDraft.geography} required />
-            </label>
-            <label>
-              Target raise (INR crore)
-              <input
-                name="raise_amount"
-                type="number"
-                min="0"
-                step="0.1"
-                value={startupDraft.raise_amount}
-              />
-            </label>
-            <label>
-              Summary
-              <textarea name="thesis" rows="3" value={startupDraft.thesis} />
-            </label>
-            <label className="check-row">
-              <input
-                name="public"
-                type="checkbox"
-                checked={startupDraft.public}
-              />{" "}
-              Discoverable by investors
-            </label>
-            <button className="button button-small">Save startup details</button>
-          </form>
-        </div>
-      </details>
-
-      <div className="output-grid dashboard-output">
-        <section className="output-card output-primary">
-          <span className="number">01 · OUTLOOK</span>
-          <h2>12-month raise outlook</h2>
-          <p className="muted">
-            Estimated chance of raising an external equity round over the next year.
-          </p>
-          {funding == null ? (
-            <div className="empty-state">
-              {job?.error_code
-                ? `Outlook unavailable (${job.error_code}): requires a validated trained model artifact and dated provenance features.`
-                : "No outlook generated yet. Predictive scoring stays unavailable until a validated model is deployed."}
-            </div>
-          ) : (
-            <div className="big-value">
-              {(funding * 100).toFixed(1)}
-              <small>%</small>
-            </div>
-          )}
-          <p className="disclaimer">
-            An estimate, not a guarantee—and not a measure of whether your business can break even on
-            its own.
-          </p>
-          <div className="button-row">
-            <button className="button button-small" onClick={onPredict}>
-              Check outlook
-            </button>
-            {job?.job_id && (
-              <button className="button button-outline button-small" onClick={onRefresh}>
-                Refresh status
-              </button>
-            )}
-          </div>
-          {job?.status && (
-            <small>
-              Status: {job.status}
-              {job.error_code ? ` · ${job.error_code}` : ""}
-            </small>
-          )}
-          {job?.result?.top_factors && <FactorList factors={job.result.top_factors} />}
-        </section>
-
-        <section className="output-card">
-          <span className="number">02 · CHECKLIST</span>
-          <h2>Diligence readiness</h2>
-          <p className="muted">How complete and verified your core documents and proof are.</p>
-          <div className="empty-state">
-            {`${Math.round((readiness?.completeness || 0) * 100)}% of checklist items present`}
-          </div>
-          <ul className="evidence-list">
-            {(readiness?.missing_evidence || []).map((item) => (
-              <li key={item}>
-                <span aria-hidden="true">○</span> Still needed: {item.replaceAll("_", " ")}
-              </li>
-            ))}
-            {(readiness?.unverified_evidence || []).map((item) => (
-              <li key={item}>
-                <span aria-hidden="true">!</span> Needs verification: {item.replaceAll("_", " ")}
-              </li>
-            ))}
-            {(readiness?.missing_evidence?.length || 0) === 0 &&
-              (readiness?.unverified_evidence?.length || 0) === 0 && (
-                <li>
-                  <span aria-hidden="true">✓</span> All checklist items are present and marked verified.
-                </li>
-              )}
-          </ul>
-        </section>
-
-        <section className="output-card">
-          <span className="number">03 · FIT</span>
-          <h2>Investor thesis fit</h2>
-          <p className="muted">
-            How closely your stage, category, location, and check size match what investors look
-            for.
-          </p>
-          <div className="empty-state">
-            Good thesis fit starts conversations—it doesn’t guarantee a check.
-          </div>
-          <p className="disclaimer">
-            Fit is alignment with an investor’s mandate, not a promise of investment.
-          </p>
-        </section>
+    <section className="ff-dashboard-grid ff-dashboard-grid-middle">
+      <ChartCard title="Customer Retention" icon="trend" className="ff-retention-card" description="Retention rates, if included in the uploaded sales CSV, are shown as reported by the founder.">
+        {retentionRows.length ? <><strong className="ff-retention-value">{retention?.toFixed(2)}%</strong><div className="ff-chart-plot ff-retention-plot"><ResponsiveContainer width="100%" height="100%"><AreaChart data={retentionRows} margin={{ top: 5,right: 5,left: -25,bottom: 0 }}><defs><linearGradient id="founderRetentionFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#16b75b" stopOpacity={.3}/><stop offset="100%" stopColor="#16b75b" stopOpacity={0}/></linearGradient></defs><CartesianGrid vertical={false} stroke="#e8efeb" strokeDasharray="3 4"/><XAxis dataKey="label" tick={{ fill:"#46534d",fontSize:10 }} axisLine={false} tickLine={false}/><YAxis domain={[0,100]} tick={{ fill:"#46534d",fontSize:9 }} axisLine={false} tickLine={false}/><Tooltip labelFormatter={(_,payload)=>payload?.[0]?.payload?.period || ""} formatter={(value)=>[`${value}%`,"Retention as reported"]}/><Area dataKey="retention" type="monotone" stroke="#0ca74b" strokeWidth={2.5} fill="url(#founderRetentionFill)"/></AreaChart></ResponsiveContainer></div></> : <DataUnavailable to="/founder/documents">Retention is available when the uploaded sales file includes a retention_rate column.</DataUnavailable>}
+      </ChartCard>
+      <div className="ff-dashboard-stack">
+        <section className="ff-founder-card ff-small-stat-card"><div className="ff-card-heading"><h2><FounderIcon name="chart" size={22}/>Transactions / Month</h2><span className="ff-info-tip" title="From the transactions column in your uploaded sales CSV."><FounderIcon name="info" size={16}/></span></div>{averageTransactions === null ? <DataUnavailable to="/founder/documents">Not included in sales data</DataUnavailable> : <><strong>{Math.round(averageTransactions).toLocaleString("en-IN")}</strong><p>Average across {transactionRows.length} uploaded periods</p></>}</section>
+        <section className="ff-founder-card ff-small-stat-card"><div className="ff-card-heading"><h2><FounderIcon name="user" size={22}/>Total Customers Served</h2><span className="ff-info-tip" title="The latest active_customers_end value provided in your sales CSV."><FounderIcon name="info" size={16}/></span></div>{customerCount === undefined ? <DataUnavailable to="/founder/documents">Not included in sales data</DataUnavailable> : <><strong>{Number(customerCount).toLocaleString("en-IN")}</strong><p>Latest reported active customer count</p></>}</section>
       </div>
-
-      <section className="panel">
-        <div className="panel-heading">
-          <div>
-            <p className="eyebrow">NEXT STEPS</p>
-            <h2>Get ready for investor chats</h2>
-          </div>
-          <Link className="text-link" to="/founder/profile">Edit company profile →</Link>
-        </div>
-        <div className="action-grid">
-          <Action
-            label="Manage company documents"
-            text="Upload, review, or delete your PDF/PPT/PPTX decks."
-            href="/founder/documents"
-          />
-          <Action
-            label="Investor Navigator"
-            text="Compare your company profile with investors who opted in."
-            href="/founder/investors"
-          />
-          <Action
-            label="Support"
-            text="Review guidance or report an unresolved issue."
-            href="/founder/support"
-          />
-        </div>
+      <section className="ff-founder-card ff-profit-card">
+        <div className="ff-card-heading"><h2><FounderIcon name="layers" size={22}/>Profit &amp; Loss ({selectedYear || "selected period"})</h2><span className="ff-info-tip" title="Profit and loss details require explicit cost and net-profit source data."><FounderIcon name="info" size={16}/></span></div>
+        <div className="ff-profit-empty"><div className="ff-profit-empty-icon"><FounderIcon name="chart" size={32}/></div><div><strong>Profit &amp; loss data not available</strong><p>The current sales upload stores reported sales and optional operating metrics. It does not capture operating costs or net profit.</p></div></div>
+        <div className="ff-breakdown-list"><div><span>Operating Revenue</span><strong>{selectedRows.length ? formatValue(revenueTotal,revenueUnit) : "Not available"}</strong></div><div><span>Operating Cost</span><strong>Not provided</strong></div><div><span>Net Profit (PAT)</span><strong>Not provided</strong></div><div><span>Profit Margin</span><strong>Not available</strong></div></div>
       </section>
-    </>
-  );
-}
+    </section>
 
-function FactorList({ factors }) {
-  return (
-    <div className="factor-list">
-      <strong>Key drivers behind this estimate</strong>
-      {factors.map((factor) => (
-        <span key={factor.feature}>
-          {factor.feature.replaceAll("_", " ")}: {factor.shap_value > 0 ? "+" : ""}
-          {factor.shap_value.toFixed(3)}
-        </span>
-      ))}
-    </div>
-  );
+    <section className="ff-founder-card ff-testimonials-card">
+      <div className="ff-card-heading"><div><h2><FounderIcon name="check" size={23}/>Customer Testimonials</h2><p>Customer statements are not shown without separate display consent and verification.</p></div><Link to="/founder/documents" className="ff-secondary-action">Manage Evidence <FounderIcon name="arrow" size={16}/></Link></div>
+      <div className="ff-testimonial-empty"><FounderIcon name="info" size={19}/><span>{companyData?.testimonials?.record_count ? `${companyData.testimonials.record_count} customer statements are stored, but public display consent and testimonial verification are not recorded.` : "No customer statements are available for display."}</span></div>
+    </section>
+  </main>;
 }

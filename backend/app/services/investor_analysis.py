@@ -55,7 +55,11 @@ def parse_sales_csv(content: bytes) -> list[dict[str, Any]]:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError as error:
         raise ValueError("Sales CSV must use UTF-8 encoding") from error
-    reader = csv.DictReader(io.StringIO(text))
+    try:
+        dialect = csv.Sniffer().sniff(text[:8192], delimiters=",;\t")
+    except csv.Error:
+        dialect = csv.excel
+    reader = csv.DictReader(io.StringIO(text), dialect=dialect)
     if not reader.fieldnames:
         raise ValueError("Sales CSV must include a header row")
     headers = {name.strip().casefold(): name for name in reader.fieldnames if name}
@@ -72,6 +76,8 @@ def parse_sales_csv(content: bytes) -> list[dict[str, Any]]:
         )
 
     optional_columns = {
+        "gross_revenue": find_column("gross_revenue", "gross_sales"),
+        "net_sales": find_column("net_sales", "net_revenue"),
         "fiscal_year": find_column("fiscal_year", "financial_year"),
         "transactions": find_column("transactions", "tx", "paid_purchase_transactions"),
         "revenue_per_transaction": find_column(
@@ -184,7 +190,11 @@ def parse_testimonials(content: bytes, filename: str) -> list[str]:
                 raise ValueError("Testimonial file contains entries disclosed as fictional or illustrative")
         items = lines
     else:
-        reader = csv.DictReader(io.StringIO(text))
+        try:
+            dialect = csv.Sniffer().sniff(text[:8192], delimiters=",;\t")
+        except csv.Error:
+            dialect = csv.excel
+        reader = csv.DictReader(io.StringIO(text), dialect=dialect)
         if not reader.fieldnames:
             raise ValueError("Testimonial CSV must include a header row")
         headers = {name.strip().casefold(): name for name in reader.fieldnames if name}

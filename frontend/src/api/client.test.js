@@ -27,6 +27,22 @@ describe("API client", () => {
     expect(getToken()).toBe("session-token");
   });
 
+  it("announces successful investor writes without announcing reads", async () => {
+    const dispatchEvent = vi.fn();
+    vi.stubGlobal("window", { dispatchEvent });
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(new Response("[]", { status: 200, headers: { "content-type": "application/json" } }))
+      .mockResolvedValueOnce(new Response('{"id":"tx-1"}', { status: 201, headers: { "content-type": "application/json" } })));
+
+    await request("/investors/me/portfolio");
+    expect(dispatchEvent).not.toHaveBeenCalled();
+    await request("/investors/me/portfolio/transactions", jsonRequest("POST", { amount: 1 }));
+    expect(dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({
+      type: "finforge:investor-data-changed",
+      detail: { path: "/investors/me/portfolio/transactions", method: "POST" },
+    }));
+  });
+
   it("surfaces API errors without swallowing the message", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response('{"detail":"Forbidden"}', {
       status: 403, headers: { "content-type": "application/json" },

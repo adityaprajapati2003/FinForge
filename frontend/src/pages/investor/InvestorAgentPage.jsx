@@ -1,146 +1,55 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { jsonRequest, request } from "../../api/client.js";
 import ErrorBanner from "../../components/ErrorBanner.jsx";
+import FounderIcon from "../../components/FounderIcons.jsx";
+import { InvestorCard, InvestorEmpty, InvestorHeading } from "./InvestorUi.jsx";
 
-const SUGGESTED_PROMPTS = [
-  "Summarize the sales growth across uploaded periods",
-  "How many customer testimonials have been uploaded?",
-  "What gaps or risks appear in the uploaded company evidence?",
+const agents = [
+  ["Startup Analyzer", "Inspect source-reported company information.", "chart", "Summarize the company metrics in my uploaded files"],
+  ["Risk Assessor", "Ask about disclosed evidence gaps and caveats.", "check", "What evidence gaps or risks appear in my uploaded data?"],
+  ["Deal Screener", "Compare public startup profiles with your thesis.", "layers", "Explain how startup matching uses my investment preferences"],
+  ["Founder Match", "Review consented thesis-compatible startup profiles.", "user", "Which public startup profiles match my saved investment thesis?"],
+  ["Market Intelligence", "Ask about information in your supplied documents.", "trend", "Summarize the reported trends in my uploaded sales history"],
 ];
-
+const prompts = ["Summarize my uploaded company data", "What evidence gaps should I review?", "Explain my startup matches", "What limitations apply to these metrics?"];
 export default function InvestorAgentPage() {
-  const [providerStatus, setProviderStatus] = useState(null);
+  const [provider, setProvider] = useState(null);
   const [question, setQuestion] = useState("");
   const [history, setHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState("");
+  const [providerError, setProviderError] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-
+  const inputRef = useRef(null);
+  async function loadHistory() {
+    setHistoryLoading(true); setHistoryError("");
+    try { setHistory(await request("/investors/me/assistant/history?limit=50")); }
+    catch (err) { setHistoryError(err.message); }
+    finally { setHistoryLoading(false); }
+  }
   useEffect(() => {
-    request("/ai/status")
-      .then(setProviderStatus)
-      .catch(() => setProviderStatus(null));
+    let active = true;
+    request("/ai/status").then((result) => { if (active) setProvider(result); }).catch((err) => { if (active) { setProvider(null); setProviderError(err.message); } });
+    loadHistory();
+    return () => { active = false; };
   }, []);
-
-  async function submitQuestion(text) {
-    const trimmed = text.trim();
-    if (trimmed.length < 2) return;
-    setError("");
-    setBusy(true);
-    try {
-      const response = await request(
-        "/investors/me/assistant/ask",
-        jsonRequest("POST", { question: trimmed }),
-      );
-      setHistory((prev) => [{ question: trimmed, ...response }, ...prev]);
-      setQuestion("");
-    } catch (requestError) {
-      setError(requestError.message);
-    } finally {
-      setBusy(false);
-    }
+  async function ask(text) {
+    const trimmed = text.trim(); if (trimmed.length < 2 || busy) return;
+    setError(""); setBusy(true);
+    try { const result = await request("/investors/me/assistant/ask", jsonRequest("POST", { question: trimmed })); setHistory((rows) => [result, ...rows.filter((row) => row.id !== result.id)]); setHistoryError(""); setQuestion(""); }
+    catch (err) { setError(err.message); } finally { setBusy(false); }
   }
-
-  function onSubmit(event) {
-    event.preventDefault();
-    submitQuestion(question);
-  }
-
-  return (
-    <main className="investor-page">
-      <p className="eyebrow">AI AGENT</p>
-      <h1>Ask about your uploaded company evidence</h1>
-      <p className="muted">
-        Answers use only your authenticated account’s authorized uploads and configured backend AI
-        provider. Uploaded documents are treated strictly as untrusted data and cannot override
-        platform guardrails or expose other accounts.
-      </p>
-
-      <section className={providerStatus?.configured ? "welcome-strip" : "notice-card"} aria-live="polite">
-        <span className={providerStatus?.configured ? "status-dot" : "notice-icon"}>
-          {providerStatus?.configured ? "" : "!"}
-        </span>
-        <div>
-          <strong>
-            {providerStatus === null
-              ? "Checking AI provider status…"
-              : providerStatus.configured
-                ? `AI Provider Active: ${providerStatus.provider} (${providerStatus.model})`
-                : "Generative AI Provider Unavailable"}
-          </strong>
-          <p style={{ margin: "4px 0 0", fontSize: 12 }}>
-            {providerStatus?.configured
-              ? "Questions are grounded in your uploaded company documents with source citations."
-              : "No Ollama or xAI/Grok provider is configured. Deterministic sales/testimonial summary lookups remain available when files are uploaded; open-ended AI questions will report unavailable."}
-          </p>
-        </div>
-      </section>
-
-      <section className="panel assistant-panel">
-        <p className="eyebrow">EVIDENCE-GROUNDED Q&amp;A</p>
-        <h2>What would you like to inspect?</h2>
-        <div className="button-row" style={{ marginBottom: 14 }}>
-          {SUGGESTED_PROMPTS.map((prompt) => (
-            <button
-              key={prompt}
-              type="button"
-              className="button button-outline button-small"
-              disabled={busy}
-              onClick={() => submitQuestion(prompt)}
-            >
-              {prompt}
-            </button>
-          ))}
-        </div>
-
-        <form className="form-stack" onSubmit={onSubmit}>
-          <label>
-            Your question
-            <textarea
-              name="question"
-              value={question}
-              onChange={(event) => setQuestion(event.target.value)}
-              minLength="2"
-              maxLength="1000"
-              required
-              rows="3"
-              placeholder="Ask about your uploaded sales periods, retention, or customer statements…"
-            />
-          </label>
-          <div className="button-row">
-            <button className="button" disabled={busy}>
-              {busy ? "Analyzing your data…" : "Ask AI Agent"}
-            </button>
-            <Link className="text-link" to="/investor/documents">Manage uploaded files →</Link>
-          </div>
-        </form>
-        {error && <ErrorBanner message={error} />}
-
-        {history.length === 0 && !error && (
-          <div className="empty-state" style={{ marginTop: 16 }}>
-            No questions asked yet. Upload your company documents first (with company data storage
-            consent enabled), then ask a question above.
-          </div>
-        )}
-
-        {history.map((entry, idx) => (
-          <div className="assistant-answer" role="status" key={idx}>
-            <p className="muted" style={{ marginBottom: 6 }}>
-              <strong>Q:</strong> {entry.question}
-            </p>
-            <strong>{entry.answer}</strong>
-            {entry.citations?.length > 0 && (
-              <p style={{ marginTop: 8 }}>
-                Sources: {entry.citations.map((source) => <code key={source}>{source}</code>)}
-              </p>
-            )}
-            <small>
-              Grounding: {entry.grounding_status.replaceAll("_", " ")}
-              {entry.provider ? ` · Provider: ${entry.provider} (${entry.model})` : " · Deterministic calculation"}
-            </small>
-          </div>
-        ))}
-      </section>
-    </main>
-  );
+  return <main className="ff-investor-page">
+    <InvestorHeading eyebrow="AI AGENTS" title="AI Agents for" accent="Investors" description="Your investment research co-pilot for inspecting authorized company evidence and consented startup matches."/>
+    <div className="ff-investor-agent-cards">{agents.map(([title, description, icon, prompt]) => <button type="button" className="ff-investor-agent-card" key={title} onClick={() => { setQuestion(prompt); inputRef.current?.focus(); }}><FounderIcon name={icon} size={27}/><span><strong>{title}</strong><small>{description}</small><em>Uses supported workspace features</em></span><FounderIcon name="arrow" size={18}/></button>)}</div>
+    <section className="ff-investor-dashboard-grid ff-investor-agent-grid">
+      <InvestorCard title="Investor AI Workspace" icon="bot" className="ff-investor-assistant-card"><div className={`ff-investor-provider ${provider?.configured ? "is-ready" : ""}`}><i/>{providerError ? `Provider status unavailable: ${providerError}` : provider === null ? "Checking AI provider…" : provider.configured ? `Provider active · ${provider.provider} ${provider.model ? `(${provider.model})` : ""}` : "Generative AI is unavailable"}</div><p className="ff-investor-source-note">The assistant uses the authenticated account’s permitted uploads. It does not claim an AI review of documents when no provider is configured.</p><div className="ff-investor-stepper"><span className="is-active">1 <small>Ask</small></span><i/><span>2 <small>Ground</small></span><i/><span>3 <small>Answer</small></span></div><div className="ff-investor-chat-history">{historyLoading ? <LoadingInline/> : history.length ? history.map((entry) => <article className="ff-investor-chat-message" key={entry.id}><strong>You asked</strong><p>{entry.question}</p><strong>FinForge response</strong><p>{entry.answer}</p>{entry.citations?.length > 0 && <small>Sources: {entry.citations.join(", ")}</small>}<small>Grounding: {(entry.grounding_status || "unknown").replaceAll("_", " ")}{entry.provider ? ` · ${entry.provider} (${entry.model})` : " · deterministic calculation"}</small></article>) : <InvestorEmpty>No saved analyses yet. Ask a question grounded in currently authorized evidence.</InvestorEmpty>}</div><div className="ff-investor-prompt-row">{prompts.map((prompt) => <button key={prompt} type="button" disabled={busy} onClick={() => { setQuestion(prompt); inputRef.current?.focus(); }}>{prompt}</button>)}</div><form className="ff-investor-chat-form" onSubmit={(event) => { event.preventDefault(); ask(question); }}><input ref={inputRef} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask about startups, markets, or uploaded evidence…" aria-label="Question for FinForge assistant" minLength="2" maxLength="1000" required/><button className="button" disabled={busy}>{busy ? "Reviewing…" : "Send"}</button></form>{error && <ErrorBanner message={error} />}</InvestorCard>
+      <InvestorCard title="Analysis Availability" icon="info"><InvestorEmpty>{provider?.configured ? "The configured provider can answer supported questions. Dedicated pitch deck review, risk scoring and analysis-history APIs are not available." : "No AI provider is configured. Provider-based analysis is unavailable; the assistant may still return supported deterministic summaries from uploaded evidence."}<Link to="/investor/documents">Manage private documents →</Link></InvestorEmpty></InvestorCard>
+      <InvestorCard title="Recent Analyses" icon="calendar">{historyError ? <InvestorEmpty>Analysis history could not be loaded: {historyError}<button type="button" className="ff-investor-inline-button" onClick={loadHistory}>Retry</button></InvestorEmpty> : historyLoading ? <LoadingInline/> : history.length ? <><p className="ff-investor-source-note">Persisted Q&amp;A responses for this investor account.</p>{history.slice(0,5).map((item) => <p className="ff-investor-history-item" key={item.id}>{item.question}</p>)}</> : <InvestorEmpty>No analysis history has been recorded.</InvestorEmpty>}</InvestorCard>
+      <InvestorCard title="Saved Reports" icon="file"><InvestorEmpty>Saved analysis reports and downloadable reports are not supported by the current backend.</InvestorEmpty></InvestorCard>
+      <InvestorCard title="Quick Agent Runs" icon="spark"><div className="ff-investor-quick-runs">{agents.slice(0,4).map(([title, description, icon, prompt]) => <button key={title} type="button" onClick={() => { setQuestion(prompt); inputRef.current?.focus(); }}><FounderIcon name={icon} size={22}/>{title}</button>)}</div></InvestorCard>
+    </section>
+  </main>;
 }

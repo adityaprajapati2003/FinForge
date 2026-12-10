@@ -6,29 +6,32 @@ import {
 } from "./workspacePaths.js";
 
 describe("role workspace navigation", () => {
-  it("maps every founder navigation item to a founder route without adding an AI page", () => {
+  it("maps the full founder workspace navigation to founder routes", () => {
     expect(FOUNDER_NAVIGATION.map(({ route }) => route)).toEqual([
-      WORKSPACE_ROUTES.founder.profile,
       WORKSPACE_ROUTES.founder.dashboard,
+      WORKSPACE_ROUTES.founder.profile,
+      WORKSPACE_ROUTES.founder.agent,
       WORKSPACE_ROUTES.founder.investors,
       WORKSPACE_ROUTES.founder.documents,
       WORKSPACE_ROUTES.founder.support,
       WORKSPACE_ROUTES.founder.settings,
     ]);
-    expect(FOUNDER_NAVIGATION.some(({ route }) => route === WORKSPACE_ROUTES.investor.agent)).toBe(false);
+    expect(FOUNDER_NAVIGATION.some(({ label }) => label === "AI Agent")).toBe(true);
   });
 
-  it("retains the investor-only AI route and keeps each role's paths distinct", () => {
+  it("maps all investor workspace screens and keeps each role's paths distinct", () => {
     expect(INVESTOR_NAVIGATION.map(({ route }) => route)).toEqual([
-      WORKSPACE_ROUTES.investor.profile,
       WORKSPACE_ROUTES.investor.dashboard,
+      WORKSPACE_ROUTES.investor.profile,
       WORKSPACE_ROUTES.investor.agent,
+      WORKSPACE_ROUTES.investor.discover,
+      WORKSPACE_ROUTES.investor.portfolio,
       WORKSPACE_ROUTES.investor.documents,
       WORKSPACE_ROUTES.investor.support,
-      WORKSPACE_ROUTES.investor.fundability,
+      WORKSPACE_ROUTES.investor.settings,
     ]);
     expect(FOUNDER_NAVIGATION.map(({ route }) => route))
-      .not.toContain(WORKSPACE_ROUTES.investor.agent);
-    expect(WORKSPACE_ROUTES.founder.investors).not.toBe(WORKSPACE_ROUTES.investor.agent);
+      .toContain(WORKSPACE_ROUTES.founder.agent);
+    expect(`/founder/${WORKSPACE_ROUTES.founder.agent}`).not.toBe(`/investor/${WORKSPACE_ROUTES.investor.agent}`);
   });
 });

@@ -66,10 +66,17 @@ export default function FounderSettingsPage() {
   }
 
   return (
-    <main className="investor-page">
+    <main className="investor-page ff-founder-settings">
       <p className="eyebrow">FOUNDER WORKSPACE · SETTINGS</p>
       <h1>Settings</h1>
       <p className="muted">Manage privacy, account security, and data saved to your account.</p>
+
+      <nav className="ff-settings-tabs" aria-label="Settings sections"><button className="is-active">Account &amp; Profile</button><button disabled title="No MFA workflow is configured">Security · Partial</button><button disabled title="Persistent notification preferences are not available">Notifications · Unavailable</button><button disabled title="Theme and language preferences are not stored">Preferences · Unavailable</button><button disabled title="Integration management is not configured">Integrations · Unavailable</button><button disabled title="Team access is not configured">Team &amp; Access · Unavailable</button></nav>
+
+      <div className="ff-settings-overview">
+        <section className="panel ff-settings-account"><div className="panel-heading"><div><p className="eyebrow">ACCOUNT &amp; PROFILE</p><h2>Account details</h2></div><Link to="/founder/profile" className="button button-outline button-small">Edit Profile</Link></div>{loadingData ? <LoadingInline/> : dataSummary ? <dl><div><dt>Full Name</dt><dd>{dataSummary.displayName || "Not provided"}</dd></div><div><dt>Email</dt><dd>{email}<small>Email verification is not configured.</small></dd></div><div><dt>Phone</dt><dd>{dataSummary.phone || "Not provided"}</dd></div><div><dt>Location</dt><dd>{dataSummary.location || "Not provided"}</dd></div><div><dt>Profile photo</dt><dd>Photo upload is not configured.</dd></div></dl> : <p>Account data unavailable.</p>}</section>
+        <section className="panel ff-settings-status"><p className="eyebrow">ACCOUNT STATUS</p><h2>Security &amp; completeness</h2><ul><li><span>Account email</span><strong>Verification unavailable</strong></li><li><span>Founder profile</span><strong>{dataSummary?.founderProfileSaved ? "Saved" : "Incomplete"}</strong></li><li><span>Company</span><strong>{dataSummary?.companyAdded ? "Added" : "Not added"}</strong></li><li><span>Pitch decks</span><strong>{dataSummary?.pitchDeckCount ?? "Status unavailable"}</strong></li><li><span>Startup idea PDF</span><strong>{dataSummary?.startupIdeaAvailable == null ? "Status unavailable" : dataSummary.startupIdeaAvailable ? "Saved" : "Not uploaded"}</strong></li><li><span>Two-factor authentication</span><strong>Not configured</strong></li></ul><p>We only show account and security capabilities supported by this workspace.</p></section>
+      </div>
 
       <ConsentCenter onConsentChange={setPermissions} />
 
@@ -183,27 +190,27 @@ export default function FounderSettingsPage() {
               </article>
               <article className="investor-metric-card">
                 <small>Pitch decks</small>
-                <strong>{dataSummary.pitchDeckCount}</strong>
+                <strong>{dataSummary.pitchDeckCount ?? "Unavailable"}</strong>
                 <Link className="text-link" to="/founder/documents">Manage documents</Link>
               </article>
               <article className="investor-metric-card">
                 <small>Startup idea PDF</small>
-                <strong>{dataSummary.startupIdeaAvailable ? "Saved" : "Not uploaded"}</strong>
+                <strong>{dataSummary.startupIdeaAvailable == null ? "Unavailable" : dataSummary.startupIdeaAvailable ? "Saved" : "Not uploaded"}</strong>
                 <Link className="text-link" to="/founder/documents">Manage documents</Link>
               </article>
               <article className="investor-metric-card">
                 <small>Sales periods</small>
-                <strong>{dataSummary.salesPeriodCount}</strong>
+                <strong>{dataSummary.salesPeriodCount ?? "Unavailable"}</strong>
                 <Link className="text-link" to="/founder/documents">Manage company data</Link>
               </article>
               <article className="investor-metric-card">
                 <small>Customer testimonials</small>
-                <strong>{dataSummary.testimonialCount}</strong>
+                <strong>{dataSummary.testimonialCount ?? "Unavailable"}</strong>
                 <Link className="text-link" to="/founder/documents">Manage company data</Link>
               </article>
               <article className="investor-metric-card">
                 <small>Support tickets</small>
-                <strong>{dataSummary.supportTicketCount}</strong>
+                <strong>{dataSummary.supportTicketCount ?? "Unavailable"}</strong>
                 <Link className="text-link" to="/founder/support">View tickets</Link>
               </article>
             </div>

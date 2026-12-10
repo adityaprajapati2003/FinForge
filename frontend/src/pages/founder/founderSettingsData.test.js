@@ -43,13 +43,18 @@ describe("founder settings data snapshot", () => {
 
     await expect(fetchFounderSettingsData()).resolves.toEqual({
       email: "founder@example.in",
+      displayName: "Founder",
+      phone: "",
+      location: "",
       founderProfileSaved: true,
       startupName: "Northstar Payments",
+      companyAdded: true,
       pitchDeckCount: 2,
       startupIdeaAvailable: true,
       salesPeriodCount: 2,
       testimonialCount: 1,
       supportTicketCount: 1,
+      unavailableSections: [],
     });
     expect(fetchMock).toHaveBeenCalledTimes(6);
     for (const [, options] of fetchMock.mock.calls) {
@@ -77,13 +82,39 @@ describe("founder settings data snapshot", () => {
 
     await expect(fetchFounderSettingsData()).resolves.toEqual({
       email: "new-founder@example.in",
+      displayName: "",
+      phone: "",
+      location: "",
       founderProfileSaved: false,
       startupName: "",
+      companyAdded: false,
       pitchDeckCount: 0,
       startupIdeaAvailable: false,
       salesPeriodCount: 0,
       testimonialCount: 0,
       supportTicketCount: 0,
+      unavailableSections: [],
+    });
+  });
+
+  it("keeps PostgreSQL account details visible when Mongo-backed records are unavailable", async () => {
+    const fetchMock = vi.fn(async (url) => {
+      const path = new URL(url, "http://localhost").pathname;
+      if (["/api/v1/founders/me/startup-idea", "/api/v1/founders/me/company-data"].includes(path)) {
+        return new Response(JSON.stringify({ detail: "Document store unavailable" }), { status: 503, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify(apiPayloads[path]), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(fetchFounderSettingsData()).resolves.toMatchObject({
+      email: "founder@example.in",
+      startupName: "Northstar Payments",
+      pitchDeckCount: 2,
+      startupIdeaAvailable: null,
+      salesPeriodCount: null,
+      testimonialCount: null,
+      unavailableSections: ["startup idea status", "company data"],
     });
   });
 });

@@ -1,6 +1,10 @@
 .env
 .env.*
 .env.example
+.tmp-chrome-*/
+.tmp-chrome-*.log
+.tmp-inspect-browser.mjs
+.tmp-investor-dashboard.png
 .venv/
 venv/
 __pycache__/

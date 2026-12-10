@@ -1,6 +1,13 @@
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 const TOKEN_KEY = "fundable.session.token";
 
+function announceInvestorMutation(path, method) {
+  if (typeof window === "undefined" || !/^\/(investors\/me|matches|notifications)(\/|$)/.test(path)) return;
+  const event = new Event("finforge:investor-data-changed");
+  event.detail = { path, method };
+  window.dispatchEvent(event);
+}
+
 export class ApiError extends Error {
   constructor(message, status = 0, details = null) {
     super(message);
@@ -42,7 +49,10 @@ export async function request(path, options = {}) {
   } catch {
     throw new ApiError("The service is unreachable. Check your connection and try again.");
   }
-  if (response.status === 204) return null;
+  if (response.status === 204) {
+    if (options.method && options.method.toUpperCase() !== "GET") announceInvestorMutation(path, options.method.toUpperCase());
+    return null;
+  }
   const contentType = response.headers.get("content-type") || "";
   const payload = contentType.includes("application/json")
     ? await response.json()
@@ -66,6 +76,7 @@ export async function request(path, options = {}) {
       : `Request failed (${response.status})`;
     throw new ApiError(message, response.status, payload);
   }
+  if (options.method && options.method.toUpperCase() !== "GET") announceInvestorMutation(path, options.method.toUpperCase());
   return payload;
 }
 

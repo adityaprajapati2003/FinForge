@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { jsonRequest, request } from "../../api/client.js";
 import ErrorBanner from "../../components/ErrorBanner.jsx";
 import { LoadingInline } from "../../components/LoadingState.jsx";
+import { InvestorHeading, InvestorTabs } from "./InvestorUi.jsx";
 
 const supportTopics = [
   {
@@ -29,6 +30,7 @@ export default function InvestorSupportPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [ticketFilter, setTicketFilter] = useState("All");
 
   useEffect(() => {
     request("/support/tickets")
@@ -61,24 +63,29 @@ export default function InvestorSupportPage() {
     }
   }
 
+  const visibleTickets = useMemo(() => (tickets || []).filter((ticket) => {
+    if (ticketFilter === "All") return true;
+    return String(ticket.status || "").toLowerCase().replaceAll("_", " ") === ticketFilter.toLowerCase();
+  }), [tickets, ticketFilter]);
+
   return (
-    <main className="investor-page">
-      <p className="eyebrow">SUPPORT</p>
-      <h1>Guidance &amp; issue reporting</h1>
+    <main className="ff-investor-route ff-investor-support">
+      <InvestorHeading eyebrow="INVESTOR DASHBOARD  /  SUPPORT" title="Support" accent="Center" description="Get help, resolve issues, and find answers to your questions." />
+      <InvestorTabs items={["Create a Ticket", "My Support Tickets", "Frequently Asked Questions"]} active="Create a Ticket" onChange={(tab) => document.getElementById(tab === "Create a Ticket" ? "create-ticket" : tab === "My Support Tickets" ? "my-tickets" : "support-faq")?.scrollIntoView({ behavior: "smooth" })} />
       <p className="muted">
         Review documented platform behavior or submit an unresolved issue to your account’s support log.
       </p>
 
       <div className="two-column" style={{ marginBottom: 18 }}>
         {supportTopics.map((topic) => (
-          <section className="panel investor-support-topic" style={{ marginBottom: 0 }} key={topic.title}>
+        <section className="panel investor-support-topic" style={{ marginBottom: 0 }} key={topic.title}>
             <h2>{topic.title}</h2>
             <p>{topic.detail}</p>
           </section>
         ))}
       </div>
 
-      <section className="panel">
+      <section id="create-ticket" className="panel">
         <p className="eyebrow">REPORT AN UNRESOLVED ISSUE</p>
         <h2>Submit a support report</h2>
         <p className="muted">
@@ -119,12 +126,13 @@ export default function InvestorSupportPage() {
         </form>
       </section>
 
-      <section className="panel">
+      <section id="my-tickets" className="panel">
         <p className="eyebrow">YOUR SUPPORT HISTORY</p>
         <h2>Submitted issue reports</h2>
-        {loading ? <LoadingInline /> : tickets?.length > 0 ? (
+        <InvestorTabs items={["All", "Open", "In Progress", "Resolved"]} active={ticketFilter} onChange={setTicketFilter} />
+        {loading ? <LoadingInline /> : visibleTickets.length > 0 ? (
           <div className="matches-list">
-            {tickets.map((ticket) => (
+            {visibleTickets.map((ticket) => (
               <article className="match-card" key={ticket.id}>
                 <div>
                   <strong>{ticket.subject}</strong>
@@ -138,11 +146,11 @@ export default function InvestorSupportPage() {
             ))}
           </div>
         ) : (
-          <div className="empty-state">No support reports submitted from this account yet.</div>
+          <div className="empty-state">{tickets?.length ? `No ${ticketFilter.toLowerCase()} tickets.` : "No support reports submitted from this account yet."}</div>
         )}
       </section>
 
-      <Link className="button button-outline" to="/investor/agent">Open AI Agent</Link>
+      <section id="support-faq" className="panel"><p className="eyebrow">HELP TOPICS</p><h2>Frequently Asked Questions</h2>{supportTopics.map((topic) => <details key={topic.title}><summary>{topic.title}</summary><p>{topic.detail}</p></details>)}<Link className="button button-outline" to="/investor/agents">Open AI Agents</Link></section>
     </main>
   );
 }

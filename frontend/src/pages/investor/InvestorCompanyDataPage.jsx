@@ -26,7 +26,7 @@ export default function InvestorCompanyDataPage() {
     event.preventDefault();
     const form = event.currentTarget;
     const payload = new FormData(form);
-    if (kind === "company") payload.set("company_name", companyName.trim());
+    if (["company", "sales", "testimonials"].includes(kind)) payload.set("company_name", companyName.trim());
     setBusy(kind);
     setSectionErrors((prev) => ({ ...prev, [kind]: "" }));
     setSectionNotices((prev) => ({ ...prev, [kind]: "" }));
