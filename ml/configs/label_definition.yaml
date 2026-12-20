@@ -1,10 +1,22 @@
-name: qualifying_external_equity_funding_within_horizon
-version: 1
+name: qualifying_next_round_within_horizon
+version: 2
+description: >
+  For rounds-only startup funding datasets (where never-funded startups are absent),
+  each observation is a snapshot at startup round date t. Positive (1) means the startup
+  raised a qualifying subsequent equity round within (t, t + 365 days]. Negative (0)
+  means no qualifying subsequent round occurred within 365 days AND the full window
+  lies inside the dataset coverage end. Rows where t + 365 days > dataset_end are
+  right-censored and excluded from training/calibration/testing (and counted separately).
 event:
   date_field: funding_date
   qualifying_types:
     - priced_equity
     - equity_round
+    - pre_seed
+    - seed
+    - series_a
+    - series_b
+    - series_c
   exclude_types:
     - grant
     - debt

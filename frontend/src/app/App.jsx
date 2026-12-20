@@ -4,6 +4,7 @@ import SiteLayout from "../layouts/SiteLayout.jsx";
 import AnalyticsPage from "../pages/analytics/AnalyticsPage.jsx";
 import Login from "../pages/auth/Login.jsx";
 import Register from "../pages/auth/Register.jsx";
+import VerifyEmail from "../pages/auth/VerifyEmail.jsx";
 import FounderDashboard from "../pages/founder/FounderDashboard.jsx";
 import FounderAIAgentPage from "../pages/founder/FounderAIAgentPage.jsx";
 import PitchDeckPage from "../pages/founder/PitchDeckPage.jsx";
@@ -22,12 +23,16 @@ import InvestorPortfolioPage from "../pages/investor/InvestorPortfolioPage.jsx";
 import InvestorSettingsPage from "../pages/investor/InvestorSettingsPage.jsx";
 import InvestorWorkspaceLayout from "../layouts/InvestorWorkspaceLayout.jsx";
 import Home from "../pages/public/Home.jsx";
+import MessagesPage from "../pages/shared/MessagesPage.jsx";
 import NotificationsPage from "../pages/shared/NotificationsPage.jsx";
+import DataExplorerPage from "../pages/shared/DataExplorerPage.jsx";
+import SupportOperatorPage from "../pages/shared/SupportOperatorPage.jsx";
 import SupportPage from "../pages/shared/SupportPage.jsx";
 import { WORKSPACE_ROUTES } from "./workspacePaths.js";
 
 function DashboardRedirect() {
   const role = sessionStorage.getItem("finforge.session.role");
+  if (role === "operator" || role === "admin") return <Navigate to="/support/operator" replace />;
   return <Navigate to={role === "investor" ? "/investor" : "/founder"} replace />;
 }
 
@@ -37,6 +42,7 @@ function AppRoutes() {
       <Route path="/" element={<Home />} />
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
+      <Route path="/verify-email" element={<VerifyEmail />} />
       <Route path="/dashboard" element={<RequireAuth><DashboardRedirect /></RequireAuth>} />
       <Route path="/founder" element={<RequireAuth role="founder"><FounderWorkspaceLayout /></RequireAuth>}>
         <Route index element={<Navigate to={WORKSPACE_ROUTES.founder.dashboard} replace />} />
@@ -47,6 +53,7 @@ function AppRoutes() {
         <Route path={WORKSPACE_ROUTES.founder.documents} element={<PitchDeckPage />} />
         <Route path={WORKSPACE_ROUTES.founder.support} element={<SupportPage />} />
         <Route path={WORKSPACE_ROUTES.founder.settings} element={<FounderSettingsPage />} />
+        <Route path="messages" element={<MessagesPage />} />
         <Route path="notifications" element={<NotificationsPage />} />
       </Route>
       <Route path="/investor" element={<RequireAuth role="investor"><InvestorWorkspaceLayout /></RequireAuth>}>
@@ -61,12 +68,15 @@ function AppRoutes() {
         <Route path={WORKSPACE_ROUTES.investor.support} element={<InvestorSupportPage />} />
         <Route path={WORKSPACE_ROUTES.investor.settings} element={<InvestorSettingsPage />} />
         <Route path={WORKSPACE_ROUTES.investor.fundability} element={<InvestorFundabilityPage />} />
+        <Route path="messages" element={<MessagesPage />} />
         <Route path="notifications" element={<NotificationsPage />} />
       </Route>
       <Route path="/analytics" element={<RequireAuth><AnalyticsPage /></RequireAuth>} />
       <Route path="/upload" element={<RequireAuth role="founder"><Navigate to="/founder/documents" replace /></RequireAuth>} />
       <Route path="/notifications" element={<RequireAuth><NotificationsPage /></RequireAuth>} />
       <Route path="/support" element={<RequireAuth><SupportPage /></RequireAuth>} />
+      <Route path="/support/operator" element={<RequireAuth><SupportOperatorPage /></RequireAuth>} />
+      <Route path="/data-explorer" element={<RequireAuth><DataExplorerPage /></RequireAuth>} />
       <Route path="*" element={<main className="dashboard wrap"><div className="empty-state">Page not found. <Link to="/">Go back home</Link></div></main>} />
     </Routes>
   </SiteLayout>;

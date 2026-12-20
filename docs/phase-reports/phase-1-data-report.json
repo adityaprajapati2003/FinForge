@@ -1,0 +1,32 @@
+{
+  "dataset_end": "2025-12-25",
+  "horizon_days": 365,
+  "total_snapshots": 629,
+  "usable_snapshots": 594,
+  "positive_count": 163,
+  "negative_count": 431,
+  "positive_rate": 0.2744,
+  "censored_count": 35,
+  "censored_share": 0.0556,
+  "startup_count": 320,
+  "coverage_by_sector": {
+    "b2b_saas": 130,
+    "insurtech": 121,
+    "lending": 116,
+    "payments": 117,
+    "wealth": 145
+  },
+  "coverage_by_year": {
+    "2019": 66,
+    "2020": 106,
+    "2021": 115,
+    "2022": 118,
+    "2023": 113,
+    "2024": 77,
+    "2025": 34
+  },
+  "synthetic": true,
+  "data_notice": "synthetic data, not real-world performance",
+  "source_name": "synthetic_dev_generator",
+  "licence": "Development only (synthetic data, not real-world performance)"
+}

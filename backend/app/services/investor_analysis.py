@@ -3,6 +3,7 @@ import io
 import math
 import re
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 SYNTHETIC_DISCLOSURE_TERMS = (
@@ -50,7 +51,29 @@ def _missing_months_between(periods: list[str]) -> list[str]:
     return missing
 
 
-def parse_sales_csv(content: bytes) -> list[dict[str, Any]]:
+def parse_sales_csv(
+    content: bytes,
+    *,
+    column_mapping: dict[str, str] | None = None,
+    date_format: str | None = None,
+    revenue_unit: str | None = None,
+    financial_unit: str | None = None,
+    allow_synthetic: bool = False,
+) -> list[dict[str, Any]]:
+    from app.services.sales_csv import parse_sales_csv_flexible
+
+    rows, _meta = parse_sales_csv_flexible(
+        content,
+        column_mapping=column_mapping,
+        date_format=date_format,
+        revenue_unit=revenue_unit,
+        financial_unit=financial_unit,
+        allow_synthetic=allow_synthetic,
+    )
+    return rows
+
+
+def _legacy_parse_sales_csv_unused(content: bytes) -> list[dict[str, Any]]:
     try:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError as error:
@@ -68,7 +91,7 @@ def parse_sales_csv(content: bytes) -> list[dict[str, Any]]:
         return next((headers[name] for name in names if name in headers), None)
 
     period_column = find_column("month", "period", "date")
-    revenue_column = find_column("sales", "revenue", "monthly_sales_inr")
+    revenue_column = find_column("sales", "revenue", "sales_inr", "revenue_inr", "monthly_sales_inr")
     if period_column is None or revenue_column is None:
         raise ValueError(
             "Sales CSV needs a month or date column and a sales, revenue, "
@@ -94,6 +117,16 @@ def parse_sales_csv(content: bytes) -> list[dict[str, Any]]:
         "retention_rate": find_column("customer_retention_rate", "retention_rate"),
         "revenue_per_active_customer": find_column("revenue_per_active_customer_inr"),
     }
+    financial_columns = {
+        "operating_revenue": find_column("operating_revenue", "operating_revenue_inr"),
+        "operating_cost": find_column("operating_cost", "operating_costs", "operating_expenses"),
+        "gross_profit": find_column("gross_profit"),
+        "net_profit": find_column("net_profit"),
+        "profit_after_tax": find_column("profit_after_tax", "pat"),
+        "tax": find_column("tax", "tax_expense"),
+        "profit_margin": find_column("profit_margin", "profit_margin_percent"),
+    }
+    financial_unit_column = find_column("financial_unit", "financials_unit")
     classification_columns = [
         column for column in (
             find_column("data_classification"),
@@ -159,6 +192,36 @@ def parse_sales_csv(content: bytes) -> list[dict[str, Any]]:
                 "monthly_churn_rate", "retention_rate", "revenue_per_transaction",
                 "revenue_per_active_customer",
             } else number
+        financial_values: dict[str, str] = {}
+        for field, column in financial_columns.items():
+            if not column:
+                continue
+            value = (row.get(column) or "").strip()
+            if not value:
+                continue
+            try:
+                number = Decimal(value.replace(",", ""))
+            except InvalidOperation as error:
+                raise ValueError(f"{column} for {period} must be a decimal number") from error
+            if not number.is_finite():
+                raise ValueError(f"{column} for {period} must be finite")
+            if field in {"operating_revenue", "operating_cost", "tax"} and number < 0:
+                raise ValueError(f"{column} for {period} cannot be negative")
+            financial_values[field] = format(number, "f")
+        if financial_values:
+            unit = (row.get(financial_unit_column) or "").strip().upper() if financial_unit_column else ""
+            valid_units = {"INR", "INR_THOUSAND", "INR_LAKH", "INR_CRORE"}
+            if unit and unit not in valid_units:
+                raise ValueError(
+                    f"{financial_unit_column} for {period} must be INR, INR_THOUSAND, INR_LAKH, or INR_CRORE"
+                )
+            if not unit:
+                headers_for_unit = [
+                    column.casefold() for column in financial_columns.values() if column
+                ]
+                unit = "INR" if any(column.endswith("_inr") for column in headers_for_unit) else "AS_REPORTED"
+            parsed.update(financial_values)
+            parsed["financial_unit"] = unit
         if revenue_status_column:
             parsed["source_status"] = (row.get(revenue_status_column) or "").strip()
         if data_classification_column:

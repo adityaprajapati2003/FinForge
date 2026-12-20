@@ -1,10 +1,18 @@
+# Environment & secrets (keep .env.example tracked)
 .env
 .env.*
-.env.example
-.tmp-chrome-*/
-.tmp-chrome-*.log
-.tmp-inspect-browser.mjs
-.tmp-investor-dashboard.png
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Temporary browser profiles, screenshots, logs, and scratch files
+.tmp-*
+*.log
+*.pid
+
+# Python / backend generated files
 .venv/
 venv/
 __pycache__/
@@ -12,19 +20,35 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+
+# Frontend generated files
 node_modules/
 frontend/dist/
+dist/
+coverage/
+.vite/
+frontend/.vite/
+
+# ML & local runtime artifacts (preserve models/.gitkeep, db/schema.sql, migrations)
 models/*
 !models/.gitkeep
 mlruns/
 mlflow-data/
 var/
-data/raw/
-data/interim/
-data/processed/
-data/reports/
 *.joblib
 *.pkl
 *.sqlite
 *.db
+*.dump
+*.bak
+
+# Local data outputs & archives
+data/raw/
+data/interim/
+data/processed/
+data/reports/
 *.zip
+
+# Editor / tooling artifacts
+.github/modernize/
+tatus --short*

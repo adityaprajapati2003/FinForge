@@ -40,7 +40,10 @@ def create_access_token(user: User) -> str:
         raise HTTPException(status_code=503, detail="Authentication is not configured")
     now = datetime.now(timezone.utc)
     return jwt.encode({
-        "sub": user.id, "role": user.role, "iat": now,
+        "sub": user.id,
+        "role": user.role,
+        "tv": user.token_version,
+        "iat": now,
         "exp": now + timedelta(minutes=settings.jwt_expiry_minutes),
     }, settings.jwt_secret_key, algorithm=ALGORITHM)
 
@@ -54,12 +57,13 @@ def current_user(
     try:
         payload = jwt.decode(credentials.credentials, settings.jwt_secret_key, algorithms=[ALGORITHM])
         user_id = payload.get("sub")
-        if not user_id:
-            raise JWTError("missing subject")
+        token_version = payload.get("tv")
+        if not user_id or token_version is None:
+            raise JWTError("missing subject or token version")
     except JWTError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
     user = db.get(User, user_id)
-    if user is None:
+    if user is None or user.token_version != token_version:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
     return user
 

@@ -258,3 +258,49 @@ Next: complete authenticated browser inspection of the Investor Workspace. Secur
 ## Workspace preservation note
 
 At task start, the workspace already contained numerous uncommitted changes across Investor, Founder, shared frontend, backend, ML and Docker files. These are pre-existing. New phase work must be kept narrowly scoped, and unrelated existing diffs must not be reset or overwritten.
+
+## Final backend integration continuation — 2026-12-10
+
+### Implemented in this continuation
+
+- Investor Agent questions now handle grounded company metrics, evidence caveats, and investor compatibility summaries from the current account's authorized evidence or explicitly persisted matches. Asking the Agent does not refresh or persist matches. Compatibility is not an investment probability.
+- Added authenticated `GET/PUT /api/v1/investors/me/account-preferences` and persistence for theme, language, and currency. The existing Investor Settings form loads and saves those values through the backend; visual styling was not changed.
+- Added SMTP delivery configuration using environment-only settings and `POST /api/v1/auth/email-verification/resend` plus `POST /api/v1/auth/email-verification/confirm`. Tokens are random, only SHA-256 hashes persist, links expire after 30 minutes, are single use, and resend attempts are limited to one per minute and three per hour. Responses avoid disclosing whether an email exists. New accounts remain unverified until token confirmation; existing login behavior is preserved.
+- Added a minimal `/verify-email` route/page using existing authentication design components. Registration navigates to it; the token is removed from browser history after capture and is never rendered. No existing styling or layout was changed.
+- Added additive migration `0009_investor_prefs_email_verify` for `users.email_verified`, `investor_account_preferences`, and `email_verification_tokens`.
+- Added Founder-controlled per-document grants for existing pitch decks and startup-idea PDFs. Investors can list and download only documents explicitly shared with their account. Both founder document-storage consent and investor account-storage consent are checked at read time; public discovery consent alone grants no document access. Grants are bound to the current storage key and revoked on replacement/deletion or by an explicit founder revoke endpoint. No Founder UI was added because frontend changes remain frozen.
+- Added additive migration `0010_founder_document_shares`. A fresh custom-format PostgreSQL backup was created at `var/i1-backups/finforge-pre-i10-doc-sharing-20261210.dump` before application. Compose startup applied it; Alembic reports it as head.
+
+### Verification
+
+- Backend and ML suites: **67 passed**, with 4 dependency deprecation warnings.
+- Frontend suite: **32 passed** across 12 files.
+- Frontend production build: **passed**, 499 modules transformed.
+- Mock-SMTP API tests cover registration delivery and delivery failure, hashed token persistence, valid/invalid/expired/already-used token behavior, resend throttling, enumeration-resistant responses, preference persistence, role isolation, and matching-consent enforcement.
+- Docker Compose rebuilt only `backend` for document-sharing work. Backend and frontend are healthy; PostgreSQL, MongoDB, Redis, MLflow, and Celery remain running. PostgreSQL migration head is `0010_founder_document_shares`. Nginx serves `/verify-email` with HTTP 200. The new document APIs are covered by isolated authenticated API tests; no existing account or document was used for writes.
+- Read-only aggregate PostgreSQL inspection found 3 users (1 founder, 2 investors); transaction, valuation, pipeline, watchlist, match, and assistant-history table counts are 0; activity count is 3. No email or personal fields were selected. Tests used isolated SQLite.
+
+### Still blocked or incomplete
+
+- SMTP variables are documented in `.env.example`; actual provider credentials are not configured, so real external email delivery is not verified. Registration reports delivery unavailable without returning a token; the account remains unverified.
+- Founder-controlled document sharing APIs are implemented and tested. The frozen frontend has no Founder-side grant/revoke action or Investor shared-document UI integration, so users cannot initiate or manage sharing from the product UI yet. This remains a product integration gap until the minimal UI/API wiring is separately approved.
+- Support tickets can be submitted and listed, but there is no operator/admin workflow for authentic details, replies, or status transitions. These are not simulated.
+- Theme, language, and currency are persisted but are not applied globally across pages. That would require further frontend integration approval under the freeze.
+- No valid credentials or existing authenticated browser session were available for the two existing investor accounts. Docker verification covered route serving and API tests, but not authenticated visual browser rendering; no screenshot is claimed.
+- The earlier I-2 entry describing `GET /investors/me/portfolio/timeline` does not match current source. No such route exists; Dashboard currently derives its chart timeline from persisted transaction and valuation rows in the authenticated portfolio response. Dashboard source was not changed here.
+- The pre-existing disposable container `finforge-i8-visual-backend` was reported as a Compose orphan and was left untouched.
+
+### Frontend source scope
+
+The visual design was preserved. Frontend source changes were limited to the minimal verification route/page, the registration handoff, and connecting existing Investor Settings controls to the backend preferences API. Existing Dashboard and Agent changes in the worktree predated this continuation and were not edited here.
+
+## B5 continuation — Support lifecycle APIs — 2026-12-10
+
+- Added ticket detail and persistent event history for customer replies, support replies, and status transitions.
+- Added `GET /api/v1/support/operator/tickets`, operator ticket detail, `PATCH /api/v1/support/operator/tickets/{id}/status`, and `POST /api/v1/support/operator/tickets/{id}/replies`. Operators must have a server-provisioned `support` or `admin` role; public registration still cannot assign either role.
+- Customer ticket and reply actions are restricted to the authenticated ticket owner. Operator status/reply actions require an operator role. Staff replies and actual status updates notify the ticket owner; new tickets and customer replies notify provisioned support operators. No support reply is generated by the system.
+- Privacy export now includes support event history. Account deletion cascades ticket history. Migration `0011_support_ticket_lifecycle` additively added `support_tickets.updated_at` and `support_ticket_events`; pre-migration backup: `var/i1-backups/finforge-pre-i11-support-lifecycle-20261210.dump` (123,260 bytes). Alembic head is `0011_support_ticket_lifecycle`.
+- Backend/ML suite: **68 passed**, 4 dependency deprecation warnings after the final support-notification helper and document-consent revocation assertion. Frontend suite: **32 passed**; production build passed with 499 modules transformed. Frontend source was not changed in this support continuation.
+- Docker rebuilt/restarted only `backend`; it is healthy. Other Compose services remain running/healthy. `/health` returned 200 and the unauthenticated operator-list request returned 401. Existing production aggregates after migration: 2 investor accounts; 0 investment transactions, valuations, pipeline rows, watchlist rows, matches, or document shares; 1 support ticket, with its `updated_at` populated and 0 event rows. No user fields were selected. No test records were written to production.
+- No authenticated browser tool/session or valid existing investor credentials were available. Existing real investor portfolio data is empty, so authenticated rendering against populated actual holdings could not be demonstrated. Browser console evidence for all eight routes remains outstanding.
+- Remaining external/product blockers: SMTP credentials are not configured; an operator role must be provisioned before real staff replies can occur; document-sharing UI cannot be exposed under the frontend freeze; no actual investor financial records exist for populated portfolio verification. The support UI itself has no ticket detail/reply controls, so the new lifecycle APIs are not reachable from the frozen UI.

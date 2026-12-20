@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 
 from app.api.v1.router import _document_store
 from app.core.config import settings
+from app.core.rate_limit import rate_limiter
 from app.db.database import Base, get_db
 from app.main import app
 from app.models import *  # noqa: F403
@@ -57,6 +58,7 @@ class FakeDocumentStore:
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
+    rate_limiter.reset()
     monkeypatch.setattr(settings, "jwt_secret_key", "test-secret-key-not-for-production-123456")
     monkeypatch.setattr(settings, "upload_dir", str(tmp_path / "uploads"))
     engine = create_engine(

@@ -28,7 +28,7 @@ const signupFeatures = [
 const loginFeatures = [
   ["trend", "Curated Deal Flow"],
   ["discover", "AI-Powered Insights"],
-  ["check", "Purpose-specific Consent"],
+  ["check", "Secure & Compliant"],
 ];
 
 function BrandLockup() {
