@@ -14,6 +14,12 @@ COMPANY_DATA_MIME = {
     ".csv": {"text/csv", "application/csv", "application/vnd.ms-excel", "text/plain"},
     ".txt": {"text/plain"},
 }
+PROFILE_IMAGE_TYPES = {
+    ".png": ("image/png", lambda content: content.startswith(b"\x89PNG\r\n\x1a\n")),
+    ".jpg": ("image/jpeg", lambda content: content.startswith(b"\xff\xd8\xff") and content.endswith(b"\xff\xd9")),
+    ".jpeg": ("image/jpeg", lambda content: content.startswith(b"\xff\xd8\xff") and content.endswith(b"\xff\xd9")),
+    ".webp": ("image/webp", lambda content: len(content) >= 12 and content.startswith(b"RIFF") and content[8:12] == b"WEBP"),
+}
 
 
 def sanitize_filename(filename: str, fallback: str = "upload") -> str:
@@ -89,12 +95,52 @@ def store_company_source(filename: str, content_type: str, content: bytes) -> tu
     return storage_key, str(target)
 
 
-def delete_upload(storage_key: str) -> None:
+def store_profile_image(filename: str, content_type: str, content: bytes) -> tuple[str, str]:
+    safe_name = sanitize_filename(filename, "profile-image")
+    extension = Path(safe_name).suffix.lower()
+    expected = PROFILE_IMAGE_TYPES.get(extension)
+    if expected is None or expected[0] != content_type:
+        raise ValueError("Profile photo must be a PNG, JPEG, or WebP image")
+    if not content or len(content) > settings.max_profile_image_bytes:
+        raise ValueError("Profile photo is empty or exceeds the configured image limit")
+    if not expected[1](content):
+        raise ValueError("Profile photo content does not match its declared image format")
+    root = Path(settings.upload_dir).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    storage_key = f"{uuid4().hex}{extension}"
+    target = root / storage_key
+    target.write_bytes(content)
+    return storage_key, str(target)
+
+
+def resolve_upload_path(storage_key: str) -> Path:
+    """Validate and resolve a storage key strictly within settings.upload_dir."""
     if not storage_key or "/" in storage_key or "\\" in storage_key or ".." in storage_key:
         raise ValueError("Invalid storage key")
     root = Path(settings.upload_dir).resolve()
     target = (root / storage_key).resolve()
     if root not in target.parents:
         raise ValueError("Invalid storage key")
+    return target
+
+
+def delete_upload(storage_key: str) -> None:
+    target = resolve_upload_path(storage_key)
     if target.exists():
         target.unlink()
+
+
+def save_bytes(extension: str, content: bytes) -> str:
+    ext = extension if extension.startswith(".") else f".{extension}"
+    root = Path(settings.upload_dir).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    storage_key = f"{uuid4().hex}{ext.lower()}"
+    (root / storage_key).write_bytes(content)
+    return storage_key
+
+
+def read_bytes(storage_key: str) -> bytes:
+    target = resolve_upload_path(storage_key)
+    if not target.is_file():
+        raise FileNotFoundError(storage_key)
+    return target.read_bytes()

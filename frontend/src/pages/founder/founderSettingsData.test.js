@@ -6,6 +6,8 @@ const apiPayloads = {
   "/api/v1/auth/me": { email: "founder@example.in" },
   "/api/v1/founders/me/profile": {
     display_name: "Founder",
+    email_verified: true,
+    profile_photo_available: true,
     contact_data: {},
     startup: { name: "Northstar Payments" },
   },
@@ -43,6 +45,8 @@ describe("founder settings data snapshot", () => {
 
     await expect(fetchFounderSettingsData()).resolves.toEqual({
       email: "founder@example.in",
+      emailVerified: true,
+      profilePhotoAvailable: true,
       displayName: "Founder",
       phone: "",
       location: "",
@@ -67,7 +71,7 @@ describe("founder settings data snapshot", () => {
       const path = new URL(url, "http://localhost").pathname;
       const payload = {
         "/api/v1/auth/me": { email: "new-founder@example.in" },
-        "/api/v1/founders/me/profile": { display_name: "", contact_data: {}, startup: null },
+        "/api/v1/founders/me/profile": { display_name: "", email_verified: false, profile_photo_available: false, contact_data: {}, startup: null },
         "/api/v1/pitch-decks": [],
         "/api/v1/founders/me/startup-idea": { available: false },
         "/api/v1/founders/me/company-data": { sales: null, testimonials: null },
@@ -82,6 +86,8 @@ describe("founder settings data snapshot", () => {
 
     await expect(fetchFounderSettingsData()).resolves.toEqual({
       email: "new-founder@example.in",
+      emailVerified: false,
+      profilePhotoAvailable: false,
       displayName: "",
       phone: "",
       location: "",

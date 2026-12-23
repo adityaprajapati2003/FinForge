@@ -2,14 +2,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { FOUNDER_NAVIGATION } from "../app/workspacePaths.js";
 import { request } from "../api/client.js";
+import { subscribeNotifications } from "../api/notificationsStream.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import FounderIcon from "../components/FounderIcons.jsx";
+import { applyTheme } from "../utils/theme.js";
 
 const searchablePages = [
   ["Dashboard", "/founder/dashboard", "workspace metrics evidence"],
   ["Profile", "/founder/profile", "founder company profile"],
   ["AI Agent", "/founder/agent", "assistant analysis readiness"],
   ["Investor Navigator", "/founder/investors", "matches investor discovery"],
+  ["Messages", "/founder/messages", "messages conversations chat inbox intro requests"],
   ["Documents", "/founder/documents", "pitch deck sales uploads"],
   ["Support", "/founder/support", "help ticket issue"],
   ["Settings", "/founder/settings", "account privacy consent"],
@@ -22,6 +25,7 @@ export default function FounderWorkspaceLayout() {
   const searchRef = useRef(null);
   const [account, setAccount] = useState(null);
   const [unread, setUnread] = useState(0);
+  const [unreadMessages, setUnreadMessages] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [accountOpen, setAccountOpen] = useState(false);
@@ -29,6 +33,7 @@ export default function FounderWorkspaceLayout() {
   const [startupDraft, setStartupDraft] = useState(null);
   const [requiredConsent, setRequiredConsent] = useState(null);
   const [onboarding, setOnboarding] = useState({ loading: true, error: "", profile: null, decks: [], startupIdea: null });
+  const [matchedInvestors, setMatchedInvestors] = useState([]);
 
   const refreshOnboarding = useCallback(async () => {
     setOnboarding((current) => ({ ...current, loading: true, error: "" }));
@@ -45,19 +50,72 @@ export default function FounderWorkspaceLayout() {
     }
   }, []);
 
+  const refreshUnreadCounts = useCallback(() => {
+    request("/notifications/unread-count")
+      .then((res) => setUnread(res?.unread_count ?? 0))
+      .catch(() => {});
+    request("/conversations")
+      .then((res) => {
+        const list = Array.isArray(res?.conversations) ? res.conversations : [];
+        setUnreadMessages(list.reduce((sum, item) => sum + Number(item?.unread_count || 0), 0));
+      })
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     let active = true;
     refreshOnboarding().catch(() => {});
-    Promise.allSettled([request("/auth/me"), request("/founders/me/profile"), request("/notifications")]).then(([identity, profile, notifications]) => {
+    Promise.allSettled([
+      request("/auth/me"),
+      request("/founders/me/profile"),
+      request("/notifications/unread-count"),
+      request("/conversations"),
+    ]).then(([identity, profile, unreadRes, convRes]) => {
       if (!active) return;
       if (identity.status === "fulfilled") setAccount({ ...identity.value, ...(profile.status === "fulfilled" ? { display_name: profile.value.display_name } : {}) });
-      if (notifications.status === "fulfilled") setUnread(notifications.value.filter((item) => !item.read).length);
+      if (unreadRes.status === "fulfilled") setUnread(unreadRes.value.unread_count ?? 0);
+      if (convRes.status === "fulfilled") {
+        const list = Array.isArray(convRes.value?.conversations) ? convRes.value.conversations : [];
+        setUnreadMessages(list.reduce((sum, item) => sum + Number(item?.unread_count || 0), 0));
+      }
     });
     return () => { active = false; };
   }, [location.pathname, refreshOnboarding]);
 
   useEffect(() => {
-    if (searchOpen) searchRef.current?.focus();
+    let active = true;
+    request("/founders/me/account-preferences")
+      .then((prefs) => {
+        if (active && prefs?.theme) applyTheme(prefs.theme);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = subscribeNotifications({
+      onEvent: (payload) => {
+        if (typeof payload?.unread_count === "number") {
+          setUnread(payload.unread_count);
+        }
+        refreshUnreadCounts();
+      },
+    });
+    const onNotificationsUpdated = () => refreshUnreadCounts();
+    window.addEventListener("finforge:notifications-updated", onNotificationsUpdated);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("finforge:notifications-updated", onNotificationsUpdated);
+    };
+  }, [refreshUnreadCounts]);
+
+  useEffect(() => {
+    if (searchOpen) {
+      searchRef.current?.focus();
+      request("/founders/me/investor-matches")
+        .then((res) => setMatchedInvestors(res?.matches || []))
+        .catch(() => setMatchedInvestors([]));
+    }
   }, [searchOpen]);
 
   useEffect(() => {
@@ -77,8 +135,20 @@ export default function FounderWorkspaceLayout() {
 
   const results = useMemo(() => {
     const value = query.trim().toLowerCase();
-    return searchablePages.filter(([label, , terms]) => !value || `${label} ${terms}`.toLowerCase().includes(value));
-  }, [query]);
+    const pageHits = searchablePages
+      .filter(([label, , terms]) => !value || `${label} ${terms}`.toLowerCase().includes(value))
+      .map(([label, path]) => ({ label, path, key: `page:${path}` }));
+    if (!value || value.length < 2) return pageHits;
+    const investorHits = matchedInvestors
+      .filter((inv) => `${inv.name || ""} ${inv.organization || ""}`.toLowerCase().includes(value))
+      .slice(0, 5)
+      .map((inv) => ({ label: `Investor: ${inv.name}${inv.organization ? ` (${inv.organization})` : ""}`, path: "/founder/investors", key: `inv:${inv.investor_id}` }));
+    const deckHits = (onboarding.decks || [])
+      .filter((deck) => (deck.filename || "").toLowerCase().includes(value))
+      .slice(0, 5)
+      .map((deck) => ({ label: `Document: ${deck.filename}`, path: "/founder/documents", key: `deck:${deck.deck_id}` }));
+    return [...pageHits, ...investorHits, ...deckHits];
+  }, [query, matchedInvestors, onboarding.decks]);
   const name = account?.display_name || "Founder";
   const firstInitial = name.trim().slice(0, 1).toUpperCase() || "F";
 
@@ -103,7 +173,7 @@ export default function FounderWorkspaceLayout() {
           end={item.end}
           key={item.route}
           onClick={() => setMobileNavOpen(false)}
-        ><FounderIcon name={item.icon} size={23}/><span>{item.label}</span></NavLink>)}
+        ><FounderIcon name={item.icon} size={23}/><span>{item.label}</span>{item.route === "messages" && unreadMessages > 0 && <b className="ff-nav-badge" aria-label={`${unreadMessages} unread messages`}>{unreadMessages > 99 ? "99+" : unreadMessages}</b>}</NavLink>)}
       </nav>
       <section className="ff-founder-promo">
         <FounderIcon name="spark" size={33}/>
@@ -143,7 +213,7 @@ export default function FounderWorkspaceLayout() {
     {searchOpen && <div className="ff-founder-search-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSearchOpen(false); }}>
       <section className="ff-founder-search-dialog" role="dialog" aria-modal="true" aria-label="Search Founder Workspace">
         <label><FounderIcon name="search"/><input ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search workspace pages..." aria-label="Search workspace pages"/><kbd>ESC</kbd></label>
-        <div className="ff-founder-search-results">{results.map(([label, path]) => <button key={path} onClick={() => openPage(path)}><span>{label}</span><FounderIcon name="arrow" size={17}/></button>)}{!results.length && <p>No matching workspace pages.</p>}</div>
+        <div className="ff-founder-search-results">{results.map((item) => <button key={item.key} onClick={() => openPage(item.path)}><span>{item.label}</span><FounderIcon name="arrow" size={17}/></button>)}{!results.length && <p>No matching workspace resources.</p>}</div>
       </section>
     </div>}
   </div>;

@@ -22,6 +22,8 @@ export async function fetchFounderSettingsData() {
 
   return {
     email: account.email,
+    emailVerified: Boolean(profile.email_verified),
+    profilePhotoAvailable: Boolean(profile.profile_photo_available),
     displayName: profile.display_name || "",
     phone: profile.contact_data?.phone || "",
     location: profile.contact_data?.location || "",

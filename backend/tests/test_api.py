@@ -1,9 +1,10 @@
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from sqlalchemy import delete, select
 
 from app.core.config import settings
-from app.models import Consent, InvestorAssistantInteraction, InvestorMatch, Notification, PitchDeck, StartupIdeaDocument, User
+from app.models import AccountNotificationPreference, Consent, EmailVerificationToken, FounderAssistantInteraction, FounderDocumentShare, InvestorAccountPreference, InvestorAssistantInteraction, InvestorMatch, Notification, PitchDeck, StartupIdeaDocument, SupportTicket, SupportTicketEvent, User
 
 
 PASSWORD = "strong-pass-12345"
@@ -51,6 +52,333 @@ def test_health_route_is_public(client):
     assert api.get("/health").json() == {"status": "ok"}
 
 
+def test_founder_profile_record_crud_is_validated_and_account_scoped(client):
+    api, _factory = client
+    owner, owner_id = register(api, "profile-record-owner@example.in", "founder")
+    other, _other_id = register(api, "profile-record-other@example.in", "founder")
+
+    saved_profile = api.put("/api/v1/founders/me/profile", headers=owner, json={
+        "display_name": "Founder Test",
+        "contact_data": {"bio": "Founder bio", "phone": "+91 9000000000"},
+    })
+    assert saved_profile.status_code == 200
+    created_company = api.post("/api/v1/startups", headers=owner, json=startup_payload(profile_visibility="private"))
+    assert created_company.status_code == 201
+
+    experience = api.post("/api/v1/founders/me/profile-records/experience", headers=owner, json={
+        "organization": "Fintech Labs", "designation": "Product Lead",
+        "start_date": "2020-01-01", "end_date": "2022-01-01",
+        "current_position": False, "description": "Built payments products.",
+    })
+    assert experience.status_code == 201
+    experience_id = experience.json()["id"]
+    invalid_experience = api.post("/api/v1/founders/me/profile-records/experience", headers=owner, json={
+        "organization": "Fintech Labs", "designation": "Product Lead",
+        "start_date": "2022-01-01", "end_date": "2020-01-01",
+    })
+    assert invalid_experience.status_code == 422
+
+    education = api.post("/api/v1/founders/me/profile-records/education", headers=owner, json={
+        "institution": "Institute of Technology", "qualification": "B.Tech",
+        "field_of_study": "Computer Science", "start_year": 2014, "end_year": 2018,
+    })
+    assert education.status_code == 201
+    team = api.post("/api/v1/founders/me/profile-records/team", headers=owner, json={
+        "name": "Team Member", "designation": "Engineer", "role": "Engineering",
+        "biography": "", "experience": "Payments systems", "linkedin_url": "", "display_order": 1,
+    })
+    assert team.status_code == 201
+
+    listed = api.get("/api/v1/founders/me/profile-records", headers=owner)
+    assert listed.status_code == 200
+    assert listed.json()["experience"][0]["id"] == experience_id
+    assert len(listed.json()["education"]) == 1 and len(listed.json()["team"]) == 1
+    assert api.get("/api/v1/founders/me/profile-records", headers=other).json()["experience"] == []
+    assert api.delete(f"/api/v1/founders/me/profile-records/experience/{experience_id}", headers=other).status_code == 404
+    assert api.delete(f"/api/v1/founders/me/profile-records/experience/{experience_id}", headers=owner).status_code == 204
+    profile = api.get("/api/v1/founders/me/profile", headers=owner).json()
+    assert profile["contact_data"]["bio"] == "Founder bio"
+    assert profile["contact_data"]["phone"] == "+91 9000000000"
+    assert profile["contact_data"]["education"][0]["institution"] == "Institute of Technology"
+
+
+def test_founder_profile_photo_validates_content_and_is_private(client):
+    import base64
+
+    api, _factory = client
+    owner, _owner_id = register(api, "profile-photo-owner@example.in", "founder")
+    other, _other_id = register(api, "profile-photo-other@example.in", "founder")
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jUioAAAAASUVORK5CYII="
+    )
+    uploaded = api.post("/api/v1/founders/me/profile-photo", headers=owner, files={
+        "file": ("founder.png", png, "image/png"),
+    })
+    assert uploaded.status_code == 200 and uploaded.json()["available"] is True
+    profile_payload = api.get("/api/v1/founders/me/profile", headers=owner).json()
+    assert profile_payload["profile_photo_available"] is True
+    assert "profile_photo_storage_key" not in profile_payload["contact_data"]
+    assert "profile_photo_content_type" not in profile_payload["contact_data"]
+    assert api.get("/api/v1/founders/me/profile-photo", headers=owner).content == png
+    assert api.get("/api/v1/founders/me/profile-photo", headers=other).status_code == 404
+
+    bad_image = api.post("/api/v1/founders/me/profile-photo", headers=owner, files={
+        "file": ("not-an-image.png", b"%PDF-1.7", "image/png"),
+    })
+    assert bad_image.status_code == 415
+    assert api.delete("/api/v1/founders/me/profile-photo", headers=owner).status_code == 204
+    assert api.get("/api/v1/founders/me/profile-photo", headers=owner).status_code == 404
+
+
+def test_founder_preferences_notifications_and_assistant_history_are_persisted_and_scoped(client):
+    api, factory = client
+    founder, founder_id = register(api, "founder-preferences@example.in", "founder")
+    other, other_id = register(api, "other-founder-preferences@example.in", "founder")
+
+    updated = api.put("/api/v1/founders/me/account-preferences", headers=founder, json={
+        "theme": "Dark", "language": "English (India)", "currency": "INR",
+    })
+    assert updated.status_code == 200 and updated.json()["theme"] == "Dark"
+    assert api.get("/api/v1/founders/me/account-preferences", headers=founder).json()["language"] == "English (India)"
+    assert api.get("/api/v1/founders/me/account-preferences", headers=other).json()["theme"] == "Light"
+
+    preference = api.put("/api/v1/notifications/preferences/support", headers=founder, json={
+        "in_app_enabled": False, "email_enabled": True,
+    })
+    assert preference.status_code == 200
+    assert preference.json()["email_delivery_configured"] is False
+    saved_notification_preferences = api.get("/api/v1/notifications/preferences", headers=founder).json()["items"]
+    assert len(saved_notification_preferences) == 1
+    assert saved_notification_preferences[0]["category"] == "support"
+    assert saved_notification_preferences[0]["in_app_enabled"] is False
+    assert saved_notification_preferences[0]["email_enabled"] is True
+    assert api.get("/api/v1/notifications/preferences", headers=other).json()["items"] == []
+    ticket = api.post("/api/v1/support/tickets", headers=founder, json={
+        "category": "account", "subject": "Preference behavior", "description": "Confirm support notification preference behavior.",
+        "context_page": "settings",
+    })
+    assert ticket.status_code == 201
+    assert api.get("/api/v1/notifications", headers=founder).json() == []
+    assert api.put("/api/v1/notifications/preferences/unknown", headers=founder, json={
+        "in_app_enabled": True, "email_enabled": False,
+    }).status_code == 404
+
+    answer = api.post("/api/v1/assistant/ask", headers=founder, json={
+        "question": "What does investor compatibility mean?",
+    })
+    assert answer.status_code == 200 and answer.json()["citations"]
+    history = api.get("/api/v1/founders/me/assistant/history", headers=founder)
+    assert len(history.json()) == 1 and history.json()[0]["answer"] == answer.json()["answer"]
+    assert api.get("/api/v1/founders/me/assistant/history", headers=other).json() == []
+    with factory() as session:
+        assert session.get(InvestorAccountPreference, founder_id).theme == "Dark"
+        assert session.get(AccountNotificationPreference, (founder_id, "support")).email_enabled is True
+        assert len(session.query(FounderAssistantInteraction).filter_by(founder_id=founder_id).all()) == 1
+        assert not session.query(FounderAssistantInteraction).filter_by(founder_id=other_id).all()
+
+
+def test_founder_assistant_context_uses_own_consented_sales_and_safe_profile_fields(client, monkeypatch):
+    import json
+
+    from app.api.v1 import router as api_router
+    from app.services import ai_agent
+
+    api, _factory = client
+    founder, _founder_id = register(api, "founder-assistant-context@example.in", "founder")
+    assert api.put("/api/v1/founders/me/profile", headers=founder, json={
+        "display_name": "Context Founder",
+        "contact_data": {"bio": "Payments founder", "phone": "private-phone"},
+    }).status_code == 200
+    assert api.post("/api/v1/startups", headers=founder, json=startup_payload(profile_visibility="private")).status_code == 201
+    upload = api.post("/api/v1/founders/me/company-sales", headers=founder, files={
+        "file": ("founder-sales.csv", b"Month,Revenue_INR,Operating_Revenue_INR,Operating_Cost,Profit_After_Tax\n2025-01,100,100,70,20\n2025-02,150,150,90,35\n", "text/csv"),
+    })
+    assert upload.status_code == 201
+
+    captured = {}
+    monkeypatch.setattr(ai_agent, "get_ai_provider_status", lambda: {"configured": True, "provider": "mock", "model": "test", "message": "configured"})
+    monkeypatch.setattr(api_router, "get_ai_provider_status", lambda: {"configured": True, "provider": "mock", "model": "test", "message": "configured"})
+    def fake_provider(messages):
+        captured.update(json.loads(messages[1]["content"].split("<UNTRUSTED_COMPANY_DATA>\n", 1)[1].split("\n</UNTRUSTED_COMPANY_DATA>", 1)[0]))
+        return "Sales are user-reported and unverified.", {"provider": "mock", "model": "test"}
+    monkeypatch.setattr(ai_agent, "_invoke_configured_provider", fake_provider)
+
+    answer = api.post("/api/v1/assistant/ask", headers=founder, json={"question": "Summarize my reported sales"})
+    assert answer.status_code == 200
+    assert "founder-sales.csv" in answer.json()["citations"], f"context={captured} response={answer.json()}"
+    assert captured["reported_sales"]["rows"][-1]["profit_after_tax"] == "35"
+    assert captured["founder_profile"]["bio"] == "Payments founder"
+    assert "phone" not in captured["founder_profile"]
+
+
+def test_email_verification_smtp_link_expiry_reuse_and_resend_limits(client, monkeypatch):
+    import re
+    from urllib.parse import parse_qs, urlparse
+
+    from app.services import email_verification
+    from app.core.config import settings
+
+    delivered = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout):
+            assert host == "smtp.example.invalid" and port == 587
+
+        def __enter__(self): return self
+        def __exit__(self, *_args): return False
+        def ehlo(self): return None
+        def starttls(self): return None
+        def login(self, *_args): return None
+        def send_message(self, message): delivered.append(message)
+
+    monkeypatch.setattr(email_verification.smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setattr(settings, "smtp_host", "smtp.example.invalid")
+    monkeypatch.setattr(settings, "smtp_port", 587)
+    monkeypatch.setattr(settings, "smtp_use_ssl", False)
+    monkeypatch.setattr(settings, "smtp_username", "test-user")
+    monkeypatch.setattr(settings, "smtp_password", "test-password")
+    monkeypatch.setattr(settings, "smtp_sender_email", "verify@example.invalid")
+    monkeypatch.setattr(settings, "email_verification_base_url", "https://finforge.example/verify-email")
+
+    api, factory = client
+    registration = api.post("/api/v1/auth/register", json={
+        "display_name": "Verification Test", "email": "verification@example.in",
+        "password": PASSWORD, "role": "investor",
+        "consents": [
+            {"purpose": "account_storage", "granted": True},
+            {"purpose": "investor_matching", "granted": False},
+            {"purpose": "investor_discovery", "granted": False},
+            {"purpose": "company_data_storage", "granted": False},
+        ],
+    })
+    assert registration.status_code == 201
+    assert registration.json()["email_verified"] is False
+    assert registration.json()["verification_email_status"] == "sent"
+    assert "token" not in registration.text.casefold()
+    assert len(delivered) == 1
+    sent_url = re.search(r"https://finforge\.example/verify-email\?token=[^\s]+", delivered[0].get_content()).group(0)
+    token = parse_qs(urlparse(sent_url).query)["token"][0]
+    assert len(token) >= 32
+
+    invalid = api.post("/api/v1/auth/email-verification/confirm", json={"token": "x" * 48})
+    assert invalid.status_code == 400
+    verified = api.post("/api/v1/auth/email-verification/confirm", json={"token": token})
+    assert verified.status_code == 200 and verified.json()["status"] == "verified"
+    repeated = api.post("/api/v1/auth/email-verification/confirm", json={"token": token})
+    assert repeated.status_code == 200 and repeated.json()["status"] == "already_verified"
+    with factory() as session:
+        user = session.scalar(select(User).where(User.email == "verification@example.in"))
+        assert user.email_verified is True
+        stored = session.scalar(select(EmailVerificationToken).where(EmailVerificationToken.user_id == user.id))
+        assert stored.token_hash != token and stored.consumed_at is not None
+
+    expired_register = api.post("/api/v1/auth/register", json={
+        "display_name": "Expired Link Test", "email": "expired-verification@example.in",
+        "password": PASSWORD, "role": "investor",
+        "consents": [
+            {"purpose": "account_storage", "granted": True},
+            {"purpose": "investor_matching", "granted": False},
+            {"purpose": "investor_discovery", "granted": False},
+            {"purpose": "company_data_storage", "granted": False},
+        ],
+    })
+    expired_user_id = expired_register.json()["user_id"]
+    with factory() as session:
+        expired_record = session.scalar(select(EmailVerificationToken).where(EmailVerificationToken.user_id == expired_user_id))
+        expired_record.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        session.commit()
+    expired_token = re.search(r"https://finforge\.example/verify-email\?token=[^\s]+", delivered[-1].get_content()).group(0)
+    expired_token = parse_qs(urlparse(expired_token).query)["token"][0]
+    assert api.post("/api/v1/auth/email-verification/confirm", json={"token": expired_token}).status_code == 410
+
+    expired_email = "expired-verification@example.in"
+    delivery_count = len(delivered)
+    assert api.post("/api/v1/auth/email-verification/resend", json={"email": expired_email}).status_code == 202
+    assert len(delivered) == delivery_count
+    with factory() as session:
+        expired_record = session.scalar(select(EmailVerificationToken).where(EmailVerificationToken.user_id == expired_user_id))
+        expired_record.created_at = datetime.now(timezone.utc) - timedelta(seconds=61)
+        session.commit()
+    assert api.post("/api/v1/auth/email-verification/resend", json={"email": expired_email}).status_code == 202
+    assert len(delivered) == delivery_count + 1
+    delivery_count = len(delivered)
+    assert api.post("/api/v1/auth/email-verification/resend", json={"email": expired_email}).status_code == 202
+    assert len(delivered) == delivery_count
+    with factory() as session:
+        records = session.scalars(select(EmailVerificationToken).where(EmailVerificationToken.user_id == expired_user_id)).all()
+        for record in records:
+            record.created_at = datetime.now(timezone.utc) - timedelta(seconds=61)
+        session.commit()
+    assert api.post("/api/v1/auth/email-verification/resend", json={"email": expired_email}).status_code == 202
+    with factory() as session:
+        records = session.scalars(select(EmailVerificationToken).where(EmailVerificationToken.user_id == expired_user_id)).all()
+        for record in records:
+            record.created_at = datetime.now(timezone.utc) - timedelta(seconds=61)
+        session.commit()
+    delivery_count = len(delivered)
+    assert api.post("/api/v1/auth/email-verification/resend", json={"email": expired_email}).status_code == 202
+    assert len(delivered) == delivery_count
+    unknown = api.post("/api/v1/auth/email-verification/resend", json={"email": "absent@example.in"})
+    other_unknown = api.post("/api/v1/auth/email-verification/resend", json={"email": "another-absent@example.in"})
+    assert unknown.status_code == other_unknown.status_code == 202
+    assert unknown.json() == other_unknown.json()
+
+
+def test_email_verification_smtp_failure_keeps_account_unverified_without_token_leak(client, monkeypatch):
+    from app.core.config import settings
+    from app.models import EmailVerificationToken
+    from app.services import email_verification
+
+    class FailingSMTP:
+        def __init__(self, *_args, **_kwargs): pass
+        def __enter__(self): return self
+        def __exit__(self, *_args): return False
+        def ehlo(self): return None
+        def starttls(self): return None
+        def send_message(self, _message): raise email_verification.smtplib.SMTPException("delivery rejected")
+
+    monkeypatch.setattr(email_verification.smtplib, "SMTP", FailingSMTP)
+    monkeypatch.setattr(settings, "smtp_host", "smtp.example.invalid")
+    monkeypatch.setattr(settings, "smtp_sender_email", "verify@example.invalid")
+    monkeypatch.setattr(settings, "smtp_use_ssl", False)
+    api, factory = client
+    response = api.post("/api/v1/auth/register", json={
+        "display_name": "SMTP Failure Test", "email": "smtp-failure@example.in",
+        "password": PASSWORD, "role": "investor",
+        "consents": [
+            {"purpose": "account_storage", "granted": True},
+            {"purpose": "investor_matching", "granted": False},
+            {"purpose": "investor_discovery", "granted": False},
+            {"purpose": "company_data_storage", "granted": False},
+        ],
+    })
+    assert response.status_code == 201
+    assert response.json()["email_verified"] is False
+    assert response.json()["verification_email_status"] == "unavailable"
+    assert "token" not in response.text.casefold()
+    with factory() as session:
+        user = session.scalar(select(User).where(User.email == "smtp-failure@example.in"))
+        assert user is not None and user.email_verified is False
+        assert session.scalar(select(EmailVerificationToken).where(EmailVerificationToken.user_id == user.id)) is not None
+
+
+def test_investor_account_preferences_persist_and_are_role_scoped(client):
+    api, factory = client
+    investor, investor_id = register(api, "account-preferences@example.in", "investor")
+    founder, _ = register(api, "account-preferences-founder@example.in", "founder")
+    defaults = api.get("/api/v1/investors/me/account-preferences", headers=investor)
+    assert defaults.status_code == 200
+    assert defaults.json() == {"theme": "Light", "language": "English", "currency": "INR"}
+    updated = api.put("/api/v1/investors/me/account-preferences", headers=investor, json={
+        "theme": "Dark", "language": "English (India)", "currency": "USD",
+    })
+    assert updated.status_code == 200
+    assert api.get("/api/v1/investors/me/account-preferences", headers=investor).json()["currency"] == "USD"
+    assert api.get("/api/v1/investors/me/account-preferences", headers=founder).status_code == 403
+    with factory() as session:
+        assert session.get(InvestorAccountPreference, investor_id).theme == "Dark"
+
+
 def test_auth_profile_startup_and_role_authorization(client):
     api, _factory = client
     founder_headers, founder_id = register(api, "founder@example.in", "founder")
@@ -67,12 +395,21 @@ def test_auth_profile_startup_and_role_authorization(client):
     assert api.get(
         "/api/v1/founders/me/profile", headers=founder_headers
     ).json()["contact_data"]["linkedin"] == "https://linkedin.com/in/founder"
-    created = api.post("/api/v1/startups", headers=founder_headers, json=startup_payload())
+    existing_evidence = {"team_members": [{"id": "existing-team-record", "name": "Current team",
+                                             "designation": "Co-founder"}],
+                         "financial_statements": {"source": "founder upload"}}
+    created = api.post("/api/v1/startups", headers=founder_headers,
+                       json=startup_payload(evidence=existing_evidence))
     assert created.status_code == 201
     startup_id = created.json()["startup_id"]
     assert api.get(f"/api/v1/startups/{startup_id}", headers=investor_headers).status_code == 200
     assert api.put("/api/v1/startups/me", headers=founder_headers, json=startup_payload(name="Updated")).status_code == 200
-    assert api.get("/api/v1/founders/me/profile", headers=founder_headers).json()["user_id"] == founder_id
+    saved_profile = api.get("/api/v1/founders/me/profile", headers=founder_headers).json()
+    assert saved_profile["user_id"] == founder_id
+    saved_evidence = saved_profile["startup"]["evidence"]
+    assert saved_evidence["team_members"][0]["id"] == "existing-team-record"
+    assert saved_evidence["team_members"][0]["name"] == "Current team"
+    assert saved_evidence["financial_statements"] == existing_evidence["financial_statements"]
     assert api.get(f"/api/v1/startups/{startup_id}").status_code == 401
 
 
@@ -294,8 +631,24 @@ def test_founder_navigator_only_returns_opted_in_investor_theses(client):
     assert match["name"] == "Investor Test Account"
     assert match["compatibility_score"] > 0
     assert "email" not in match
-    assert "investor_id" not in match
+    assert match["investor_id"]
     assert "contact details are not shared" in response.json()["disclaimer"]
+
+    saved = api.put(f"/api/v1/founders/me/saved-investors/{match['investor_id']}", headers=founder_headers)
+    assert saved.status_code == 200 and saved.json()["saved"] is True
+    assert api.put(f"/api/v1/founders/me/saved-investors/{match['investor_id']}", headers=founder_headers).status_code == 200
+    assert api.get("/api/v1/founders/me/saved-investors", headers=founder_headers).json()[0]["investor_id"] == match["investor_id"]
+
+    other_founder, _ = register(api, "navigator-other-founder@example.in", "founder")
+    grant(api, other_founder, "profile_storage")
+    grant(api, other_founder, "profile_discovery")
+    assert api.post("/api/v1/startups", headers=other_founder, json=startup_payload()).status_code == 201
+    assert api.get("/api/v1/founders/me/saved-investors", headers=other_founder).json() == []
+    assert api.delete(f"/api/v1/founders/me/saved-investors/{match['investor_id']}", headers=other_founder).status_code == 404
+
+    api.delete("/api/v1/consents/investor_profile_sharing", headers=investor_headers)
+    assert api.get("/api/v1/founders/me/saved-investors", headers=founder_headers).json() == []
+    assert api.delete(f"/api/v1/founders/me/saved-investors/{match['investor_id']}", headers=founder_headers).status_code == 204
 
     api.delete("/api/v1/consents/profile_discovery", headers=founder_headers)
     assert api.get(
@@ -339,6 +692,47 @@ def test_public_discovery_is_consent_scoped_filtered_and_paginated(client):
     assert api.get("/api/v1/startups/discover", headers=investor).json()["total"] == 0
     api.delete("/api/v1/consents/investor_discovery", headers=investor)
     assert api.get("/api/v1/startups/discover", headers=investor).status_code == 403
+
+
+def test_investor_agent_match_answers_use_only_explicitly_persisted_matches(client):
+    api, factory = client
+    founder, _ = register(api, "agent-match-founder@example.in", "founder")
+    investor, investor_id = register(api, "agent-match-investor@example.in", "investor")
+    startup = api.post("/api/v1/startups", headers=founder, json=startup_payload()).json()
+    startup_id = startup["startup_id"]
+    assert api.put("/api/v1/investors/me/preferences", headers=investor, json={
+        "stages": ["seed"], "subsectors": ["payments"], "geographies": ["India"],
+        "ticket_min": 1, "ticket_max": 5, "ticket_unit": "INR_CRORE",
+        "thesis_terms": ["merchant"],
+    }).status_code == 200
+
+    before = api.get("/api/v1/matches", headers=investor)
+    assert before.status_code == 200 and before.json()["matches"] == []
+    answer = api.post("/api/v1/investors/me/assistant/ask", headers=investor, json={
+        "question": "Which public startup profiles match my saved investment thesis?",
+    })
+    assert answer.status_code == 200
+    assert "no persisted" in answer.json()["answer"].lower()
+    assert answer.json()["grounding_status"] == "persisted_investor_preferences_and_matches"
+    with factory() as session:
+        assert session.scalar(select(InvestorMatch).where(InvestorMatch.investor_id == investor_id)) is None
+
+    refreshed = api.post("/api/v1/matches/refresh", headers=investor)
+    assert refreshed.status_code == 200
+    assert any(item["startup_id"] == startup_id for item in refreshed.json()["matches"])
+    answer = api.post("/api/v1/investors/me/assistant/ask", headers=investor, json={
+        "question": "Which public startup profiles match my saved investment thesis?",
+    })
+    assert answer.status_code == 200
+    assert "Northstar Payments" in answer.json()["answer"]
+    assert "investment probabilities" in answer.json()["answer"]
+    assert api.get("/api/v1/investors/me/assistant/history", headers=investor).json()[0]["id"] == answer.json()["id"]
+
+    api.delete("/api/v1/consents/investor_matching", headers=investor)
+    denied = api.post("/api/v1/investors/me/assistant/ask", headers=investor, json={
+        "question": "Which public startup profiles match my saved investment thesis?",
+    })
+    assert denied.status_code == 403
 
 
 def test_investor_private_diligence_notes_are_owner_and_consent_scoped(client):
@@ -512,12 +906,24 @@ def test_founder_onboarding_documents_and_optional_company_data(client):
 
     sales = api.post("/api/v1/founders/me/company-sales", headers=headers, files={
         "file": ("sales.csv", b"\n".join([
-            b"Month;Revenue;Gross_Revenue;Net_Sales;Transactions;Active_Customers_End;Retention_Rate",
-            b"2025-01;100;110;100;10;20;0.9",
-            b"2025-02;150;165;150;15;24;95",
+            b"Month;Revenue;Gross_Revenue;Net_Sales;Transactions;Active_Customers_End;Retention_Rate;Operating_Revenue_INR;Operating_Cost;Profit_After_Tax;Profit_Margin",
+            b"2025-01;100;110;100;10;20;0.9;100;60;30;30",
+            b"2025-02;150;165;150;15;24;95;150;90;45;30",
         ]), "text/csv")
     })
     assert sales.status_code == 201
+    saved_company_data = api.get("/api/v1/founders/me/company-data", headers=headers)
+    assert saved_company_data.status_code == 200
+    saved_financial_rows = saved_company_data.json()["sales"]["rows"]
+    assert saved_financial_rows[0]["operating_revenue"] == "100"
+    assert saved_financial_rows[0]["operating_cost"] == "60"
+    assert saved_financial_rows[0]["profit_after_tax"] == "30"
+    assert saved_financial_rows[0]["financial_unit"] == "INR"
+    invalid_financials = api.post("/api/v1/founders/me/company-sales", headers=headers, files={
+        "file": ("invalid-financials.csv", b"Month,Revenue,Operating_Cost\n2025-01,10,-1\n2025-02,20,2\n", "text/csv")
+    })
+    assert invalid_financials.status_code == 422
+    assert "cannot be negative" in invalid_financials.json()["detail"]
     synthetic_sales = api.post("/api/v1/founders/me/company-sales", headers=headers, files={
         "file": (
             "synthetic.csv",
@@ -957,7 +1363,7 @@ def test_ai_provider_unavailable_and_configured_ollama_xai_with_injection_guard(
         },
     ).status_code == 201
 
-    # Without configured provider, status reports unavailable and open-ended AI query returns 503
+    # Without a provider, supported evidence-gap analysis returns grounded observations.
     status_res = api.get("/api/v1/ai/status", headers=headers)
     assert status_res.status_code == 200
     assert status_res.json()["configured"] is False
@@ -966,8 +1372,10 @@ def test_ai_provider_unavailable_and_configured_ollama_xai_with_injection_guard(
         headers=headers,
         json={"question": "What are the main risks in this business?"},
     )
-    assert open_ended.status_code == 503
-    assert api.get("/api/v1/investors/me/assistant/history", headers=headers).json() == []
+    assert open_ended.status_code == 200
+    assert open_ended.json()["grounding_status"] == "user_provided_company_data"
+    assert "not a risk score" in open_ended.json()["answer"]
+    assert len(api.get("/api/v1/investors/me/assistant/history", headers=headers).json()) == 1
 
     # Configure local Ollama and verify untrusted data framing & no secret leakage
     captured_payloads = []
@@ -1013,7 +1421,7 @@ def test_ai_provider_unavailable_and_configured_ollama_xai_with_injection_guard(
     assert "sales.csv" in ai_reply.json()["citations"]
     persisted_history = api.get("/api/v1/investors/me/assistant/history", headers=headers)
     assert persisted_history.status_code == 200
-    assert len(persisted_history.json()) == 1
+    assert len(persisted_history.json()) == 2
     assert persisted_history.json()[0]["id"] == ai_reply.json()["id"]
     other_investor, _ = register(api, "ai-history-other@example.in", "investor")
     assert api.get("/api/v1/investors/me/assistant/history", headers=other_investor).json() == []
@@ -1195,4 +1603,131 @@ def test_investor_edits_owned_transactions_and_valuations(client):
     assert summary["total_invested"] == 1500000
     assert summary["current_valuation"] == 2500000
     assert summary["moic"] == 1.6667
+
+
+def test_founder_document_share_access_revocation_and_isolation(client):
+    api, factory = client
+    founder, founder_id = register(api, "share-founder@example.in", "founder")
+    investor, investor_id = register(api, "share-investor@example.in", "investor")
+    other_investor, _ = register(api, "share-other@example.in", "investor")
+    grant(api, founder, "document_storage")
+
+    uploaded = api.post("/api/v1/pitch-decks", headers=founder, files={
+        "file": ("private-deck.pdf", b"%PDF-1.7 private founder evidence", "application/pdf")
+    })
+    assert uploaded.status_code == 201
+    deck_id = uploaded.json()["deck_id"]
+    assert api.get("/api/v1/investors/me/shared-documents", headers=investor).json() == []
+    assert api.get(f"/api/v1/pitch-decks/{deck_id}/download", headers=investor).status_code == 403
+
+    created = api.post(
+        f"/api/v1/founders/me/document-shares/pitch_deck/{deck_id}",
+        headers=founder, json={"investor_id": investor_id},
+    )
+    assert created.status_code == 201
+    share_id = created.json()["share_id"]
+    assert api.get("/api/v1/investors/me/shared-documents", headers=investor).json()[0]["filename"] == "private-deck.pdf"
+    assert api.get(
+        f"/api/v1/investors/me/shared-documents/{share_id}/download", headers=investor,
+    ).content == b"%PDF-1.7 private founder evidence"
+    assert api.get("/api/v1/investors/me/shared-documents", headers=other_investor).json() == []
+    assert api.get(
+        f"/api/v1/investors/me/shared-documents/{share_id}/download", headers=other_investor,
+    ).status_code == 404
+    assert api.delete(
+        f"/api/v1/founders/me/document-shares/{share_id}", headers=other_investor,
+    ).status_code == 403
+    assert api.delete("/api/v1/consents/account_storage", headers=investor).status_code == 200
+    assert api.get("/api/v1/investors/me/shared-documents", headers=investor).status_code == 403
+    assert api.get(
+        f"/api/v1/investors/me/shared-documents/{share_id}/download", headers=investor,
+    ).status_code == 404
+    grant(api, investor, "account_storage")
+
+    replacement = api.put(f"/api/v1/pitch-decks/{deck_id}", headers=founder, files={
+        "file": ("revised.pdf", b"%PDF-1.7 replacement", "application/pdf")
+    })
+    assert replacement.status_code == 200
+    assert api.get("/api/v1/investors/me/shared-documents", headers=investor).json() == []
+    with factory() as session:
+        record = session.get(FounderDocumentShare, share_id)
+        assert record.revoked_at is not None
+
+    idea = api.post("/api/v1/founders/me/startup-idea", headers=founder, files={
+        "file": ("idea.pdf", b"%PDF-1.7 startup idea", "application/pdf")
+    })
+    assert idea.status_code == 201
+    idea_share = api.post(
+        f"/api/v1/founders/me/document-shares/startup_idea/{founder_id}",
+        headers=founder, json={"investor_id": investor_id},
+    )
+    assert idea_share.status_code == 201
+    idea_share_id = idea_share.json()["share_id"]
+    api.delete("/api/v1/consents/document_storage", headers=founder)
+    assert api.get("/api/v1/investors/me/shared-documents", headers=investor).json() == []
+    assert api.get(
+        f"/api/v1/investors/me/shared-documents/{idea_share_id}/download", headers=investor,
+    ).status_code == 404
+    assert api.delete(f"/api/v1/founders/me/document-shares/{idea_share_id}", headers=founder).status_code == 204
+
+
+def test_support_ticket_detail_operator_lifecycle_and_ownership(client):
+    api, factory = client
+    customer, customer_id = register(api, "support-customer@example.in", "investor")
+    other, _ = register(api, "support-other@example.in", "investor")
+    operator, operator_id = register(api, "support-operator@example.in", "founder")
+    with factory() as session:
+        session.get(User, operator_id).role = "support"
+        session.commit()
+
+    created = api.post("/api/v1/support/tickets", headers=customer, json={
+        "category": "account", "subject": "Cannot update account", "description": "The account preference form returns an error.",
+        "context_page": "settings",
+    })
+    assert created.status_code == 201
+    ticket_id = created.json()["id"]
+    assert api.get(f"/api/v1/support/tickets/{ticket_id}", headers=customer).json()["events"] == []
+    assert api.get(f"/api/v1/support/tickets/{ticket_id}", headers=other).status_code == 404
+    assert api.get("/api/v1/support/operator/tickets", headers=customer).status_code == 403
+    assert api.get("/api/v1/support/operator/tickets", headers=operator).status_code == 200
+
+    staff_reply = api.post(
+        f"/api/v1/support/operator/tickets/{ticket_id}/replies", headers=operator,
+        json={"body": "Please confirm the preference values you selected."},
+    )
+    assert staff_reply.status_code == 201
+    detail = api.get(f"/api/v1/support/tickets/{ticket_id}", headers=customer).json()
+    assert detail["status"] == "waiting_on_customer"
+    assert any(event["event_type"] == "support_reply" and event["from_support"] for event in detail["events"])
+
+    customer_reply = api.post(
+        f"/api/v1/support/tickets/{ticket_id}/replies", headers=customer,
+        json={"body": "I selected English and INR."},
+    )
+    assert customer_reply.status_code == 201
+    assert api.get(f"/api/v1/support/operator/tickets/{ticket_id}", headers=operator).json()["status"] == "in_progress"
+    resolved = api.patch(
+        f"/api/v1/support/operator/tickets/{ticket_id}/status", headers=operator,
+        json={"status": "resolved"},
+    )
+    assert resolved.status_code == 200 and resolved.json()["status"] == "resolved"
+    assert any(event["event_type"] == "status_change" for event in resolved.json()["events"])
+    assert api.patch(
+        f"/api/v1/support/operator/tickets/{ticket_id}/status", headers=operator,
+        json={"status": "unknown"},
+    ).status_code == 422
+    with factory() as session:
+        owner_notification = session.scalars(select(Notification).where(Notification.user_id == customer_id)).all()
+        assert any("status updated" in item.title.casefold() for item in owner_notification)
+        assert session.get(User, operator_id).role == "support"
+
+    exported = api.get("/api/v1/privacy/export", headers=customer)
+    assert exported.status_code == 200
+    assert "support_reply" in str(exported.json()["support_tickets"])
+    assert api.delete("/api/v1/privacy/account", headers=customer).status_code == 204
+    with factory() as session:
+        assert session.get(SupportTicket, ticket_id) is None
+        assert session.scalars(select(SupportTicketEvent).where(
+            SupportTicketEvent.ticket_id == ticket_id
+        )).all() == []
 

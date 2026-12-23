@@ -1,19 +1,34 @@
-# Funding probability model card
+# Funding Probability Model Card
 
-## Intended use and output separation
+## Intended Use & Three-Output Separation
+FinForge produces **three strictly separate outputs**:
+1. **Calibrated Funding Probability (12-month horizon)** with per-prediction SHAP top factors — comes solely from the trained, isotonically calibrated model in `models/`. Never clamped or fabricated.
+2. **Founder Readiness** — deterministic checklist over evidence (`incorporation_document`, `cap_table`, `financial_statements`, `revenue_evidence`, `customer_evidence`, `compliance_status`, `pitch_deck`). Not a probability.
+3. **Investor Compatibility** — rule-based ranking (stage 0.20, subsector 0.25, geography 0.15, ticket 0.25, thesis 0.15). Separate from 1 and 2.
 
-The output is a calibrated estimate of a qualifying external equity funding event within the fixed horizon configured in `ml/configs/label_definition.yaml` (12 months by default). It is not a guarantee or investment recommendation. Founder readiness separately measures evidence completeness/verifiability and never changes the probability. Investor compatibility separately ranks preference fit and is not the chance of receiving investment.
+## Data Status & Licence Note
+- **Current deployed artifacts (`2.0.0-synthetic-dev`):** Trained on `data/processed/followon_snapshots_synthetic.csv` (**`synthetic: true`** — **“synthetic data, not real-world performance”**).
+- Candidate public Indian startup funding dataset `fliarbi/indian-startup-funding` carries a **`CC BY-NC 4.0` (Non-Commercial)** licence and is excluded from commercial training/deployment.
+- World Bank (45 rows) and SEC EDGAR (50 rows) samples are excluded as training data.
 
-## Data and current status
+## Label & Training Method
+- **Label (`v2`):** `qualifying_next_round_within_horizon` (365 days). For rounds-only datasets, snapshot at startup round date `t` is positive if a subsequent qualifying equity round occurs in `(t, t + 365d]`. Rows with `t + 365d > dataset_end` are right-censored and excluded (`35` excluded in synthetic dev build).
+- **Splits:** Chronological, grouped by `startup_id` (zero startup overlap): 60% train / 20% calibration / 20% test.
+- **Model & Calibration:** Class-weighted Logistic Regression with `StandardScaler`, calibrated via `IsotonicRegression` on the calibration window.
+- **Protected attributes:** Excluded from model features.
 
-No real-world training data was provided or established. The expected project PDF, supplied JSON data, and reference screenshot were also absent from the workspace and session Library. Therefore there are no real-data model metrics, calibration results, market findings, or fairness findings to report. The synthetic generator is development-only; all synthetic results must be labeled **“synthetic data, not real-world performance”**.
+## Held-Out Test Metrics (Synthetic Dev Only)
+| Metric | Raw | Isotonic Calibrated |
+|---|---:|---:|
+| PR-AUC | 0.3712 | 0.3835 |
+| ROC-AUC | 0.4954 | 0.5444 |
+| Brier Score | 0.2430 | 0.2336 |
+| ECE | 0.1670 | 0.0851 |
+| Accuracy @ 0.5 | — | 0.6471 |
 
-## Method
+Calibration plot: `docs/phase-reports/phase-2-calibration.png`.
 
-The training pipeline compares a class-weighted logistic-regression baseline with XGBoost when the chronological training window is large enough and the dependency is available. The best validation PR-AUC selects a candidate. Isotonic calibration is fit only on the later calibration window; the later test window is reserved for reporting. Censored and unknown-coverage observations are excluded and counted separately. Protected attributes are excluded from model features.
-
-Metrics include PR-AUC, ROC-AUC, Brier score, expected calibration error, base rate, train/calibration/test counts, and excluded/censored counts. A calibration plot, model, calibrator, metadata, and aggregate explanation background are saved under `models/`; MLflow logs experiments when configured. Per-prediction SHAP output is required; the worker refuses to emit a probability if explanation generation or feature provenance fails.
-
-## Limitations and safeguards
-
-No model should be trained or deployed until source provenance, permitted use, coverage, label validity, temporal leakage, sample sufficiency, and fairness have been reviewed. The API returns an explicit failed job rather than a fabricated estimate when compatible artifacts or dated features are unavailable. A point probability is not presented as a confidence interval; no validated interval method is available in this implementation.
+## Limitations & Safeguards
+- Do not present synthetic dev probabilities as real-world market forecasts.
+- If `models/` artifacts or dated provenance-validated features are missing, the worker fails explicitly with `MODEL_UNAVAILABLE` or `SCORING_FEATURES_UNAVAILABLE`.
+- No protected attributes (gender, religion, caste, age band, region) are used as features.

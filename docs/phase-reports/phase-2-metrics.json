@@ -1,0 +1,39 @@
+{
+  "synthetic": true,
+  "data_notice": "synthetic data, not real-world performance",
+  "selected_model": "logistic_regression_balanced",
+  "calibration_method": "isotonic",
+  "horizon_days": 365,
+  "label_name": "qualifying_next_round_within_horizon",
+  "censored_excluded": 35,
+  "base_rate_test": 0.3529,
+  "raw_pr_auc": 0.3712,
+  "raw_roc_auc": 0.4954,
+  "raw_brier": 0.243,
+  "raw_ece": 0.166983,
+  "calibrated_pr_auc": 0.3835,
+  "calibrated_roc_auc": 0.5444,
+  "calibrated_brier": 0.2336,
+  "calibrated_ece": 0.085136,
+  "calibrated_accuracy_at_0_5": 0.6471,
+  "splits": {
+    "train_startups": 192,
+    "calibration_startups": 64,
+    "test_startups": 64,
+    "train_rows": 370,
+    "calibration_rows": 122,
+    "test_rows": 102,
+    "train_date_range": [
+      "2019-01-12",
+      "2024-08-15"
+    ],
+    "calibration_date_range": [
+      "2022-01-22",
+      "2024-10-23"
+    ],
+    "test_date_range": [
+      "2023-01-29",
+      "2024-12-17"
+    ]
+  }
+}

@@ -13,10 +13,12 @@ describe("role workspace navigation", () => {
       WORKSPACE_ROUTES.founder.agent,
       WORKSPACE_ROUTES.founder.investors,
       WORKSPACE_ROUTES.founder.documents,
+      WORKSPACE_ROUTES.founder.messages,
       WORKSPACE_ROUTES.founder.support,
       WORKSPACE_ROUTES.founder.settings,
     ]);
     expect(FOUNDER_NAVIGATION.some(({ label }) => label === "AI Agent")).toBe(true);
+    expect(FOUNDER_NAVIGATION.some(({ label }) => label === "Messages")).toBe(true);
   });
 
   it("maps all investor workspace screens and keeps each role's paths distinct", () => {
@@ -27,6 +29,7 @@ describe("role workspace navigation", () => {
       WORKSPACE_ROUTES.investor.discover,
       WORKSPACE_ROUTES.investor.portfolio,
       WORKSPACE_ROUTES.investor.documents,
+      WORKSPACE_ROUTES.investor.messages,
       WORKSPACE_ROUTES.investor.support,
       WORKSPACE_ROUTES.investor.settings,
     ]);

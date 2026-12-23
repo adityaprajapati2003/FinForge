@@ -6,8 +6,13 @@ import { LoadingInline } from "../../components/LoadingState.jsx";
 import DashboardLayout from "../../layouts/DashboardLayout.jsx";
 
 export default function SupportPage() {
-  const isFounderWorkspace = useLocation().pathname.startsWith("/founder/");
+  const { pathname } = useLocation();
+  const isFounderWorkspace = pathname.startsWith("/founder/");
+  const contextPage = isFounderWorkspace ? "founder_support" : pathname.startsWith("/investor/") ? "investor_support" : "workspace_support";
   const [tickets, setTickets] = useState(null);
+  const [selectedTicket, setSelectedTicket] = useState(null);
+  const [replyText, setReplyText] = useState("");
+  const [replyBusy, setReplyBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -32,7 +37,7 @@ export default function SupportPage() {
         category: data.get("category"),
         subject: data.get("subject"),
         description: data.get("description"),
-        context_page: "founder_support",
+        context_page: contextPage,
       }));
       setTickets((prev) => [created, ...(prev || [])]);
       setNotice(`Issue report #${created.id.slice(0, 8)} submitted.`);
@@ -41,6 +46,37 @@ export default function SupportPage() {
       setError(err.message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function openTicket(ticketId) {
+    if (selectedTicket?.id === ticketId) {
+      setSelectedTicket(null);
+      return;
+    }
+    setError("");
+    try {
+      const detail = await request(`/support/tickets/${ticketId}`);
+      setSelectedTicket(detail);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function sendReply(event, ticketId) {
+    event.preventDefault();
+    const message = replyText.trim();
+    if (!message || replyBusy) return;
+    setReplyBusy(true);
+    setError("");
+    try {
+      const updated = await request(`/support/tickets/${ticketId}/replies`, jsonRequest("POST", { body: message }));
+      setSelectedTicket(updated);
+      setReplyText("");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setReplyBusy(false);
     }
   }
 
@@ -114,6 +150,38 @@ export default function SupportPage() {
                 <small className="muted">
                   Ticket {ticket.id.slice(0, 8)} · {new Date(ticket.created_at).toLocaleString()}
                 </small>
+                <div style={{ marginTop: 8 }}>
+                  <button type="button" className="button button-outline button-small" onClick={() => openTicket(ticket.id)}>
+                    {selectedTicket?.id === ticket.id ? "Hide thread" : "View & reply"}
+                  </button>
+                </div>
+                {selectedTicket?.id === ticket.id && (
+                  <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px solid var(--border, #e2e8f0)" }}>
+                    {(selectedTicket.events || []).length === 0 ? (
+                      <p className="muted">No replies yet.</p>
+                    ) : (
+                      selectedTicket.events.map((ev) => (
+                        <p key={ev.id} style={{ margin: "4px 0" }}>
+                          <strong>{ev.actor_role || ev.event_type}:</strong> {ev.body || `${ev.previous_status} → ${ev.new_status}`}
+                        </p>
+                      ))
+                    )}
+                    <form onSubmit={(e) => sendReply(e, ticket.id)} style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                      <input
+                        value={replyText}
+                        onChange={(e) => setReplyText(e.target.value)}
+                        placeholder="Write a reply…"
+                        minLength="2"
+                        maxLength="4000"
+                        required
+                        style={{ flex: 1 }}
+                      />
+                      <button type="submit" className="button button-small" disabled={replyBusy}>
+                        {replyBusy ? "Sending…" : "Reply"}
+                      </button>
+                    </form>
+                  </div>
+                )}
               </article>
             ))}
           </div>
